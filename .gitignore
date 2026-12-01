@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Build & OS Artifacts
+.DS_Store
+Thumbs.db
+build_tmp/
+dist/
+*.spec
+*.zip
+*.dmg
