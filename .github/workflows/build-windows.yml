@@ -31,12 +31,12 @@ jobs:
         run: |
           ./windows/scripts/build_win.ps1
 
-      - name: Package Windows ZIP
+      - name: Package Windows ZIP (--onedir portable folder)
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.0.0" }
           $zipName = "ADHD-Tint-Windows-$tag.zip"
-          Compress-Archive -Path "windows/dist/ADHD-Tint.exe" -DestinationPath $zipName -Force
+          Compress-Archive -Path "windows/dist/ADHD-Tint" -DestinationPath $zipName -Force
           echo "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
 
       - name: Upload Windows Artifact
