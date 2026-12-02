@@ -19,42 +19,50 @@ from vision_sync import VisualScrollTracker
 
 
 def create_status_bar_icon(active=True):
-    """程序化绘制 18x18pt 白底三色条菜单栏图标（陶土橙 / 芥末黄 / 鼠尾草绿）。"""
+    """绘制 18x18pt 菜单栏图标：开启为白底三色条，暂停为 macOS 原生镂空模板图标。"""
     size = AppKit.NSMakeSize(18, 18)
     img = AppKit.NSImage.alloc().initWithSize_(size)
     img.lockFocus()
 
-    # 开启：纯白底 + 复古三色条；暂停：纯白底 + 干净浅灰单色条（避免半透明发灰脏感）
-    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 1.0, 1.0, 0.96).setFill()
-    badge = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-        AppKit.NSMakeRect(1.0, 1.0, 16.0, 16.0), 4.0, 4.0
-    )
-    badge.fill()
-    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.09, 0.11, 0.16, 0.20).setStroke()
-    badge.setLineWidth_(0.8)
-    badge.stroke()
-
     if active:
+        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 1.0, 1.0, 0.96).setFill()
+        badge = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            AppKit.NSMakeRect(1.0, 1.0, 16.0, 16.0), 4.0, 4.0
+        )
+        badge.fill()
+        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.09, 0.11, 0.16, 0.20).setStroke()
+        badge.setLineWidth_(0.8)
+        badge.stroke()
+
         bars = [
             (3.0, 11.4, 9.0, (0.851, 0.420, 0.220)),
             (3.0, 7.8, 12.0, (0.898, 0.686, 0.216)),
             (3.0, 4.2, 8.3, (0.494, 0.604, 0.478)),
         ]
+        for x, y, w, (r, g, b) in bars:
+            AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0).setFill()
+            p = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                AppKit.NSMakeRect(x, y, w, 2.4), 1.2, 1.2
+            )
+            p.fill()
+        img.unlockFocus()
+        img.setTemplate_(False)
     else:
-        bars = [
-            (3.0, 11.4, 9.0, (0.68, 0.70, 0.74)),
-            (3.0, 7.8, 12.0, (0.60, 0.62, 0.66)),
-            (3.0, 4.2, 8.3, (0.72, 0.74, 0.78)),
-        ]
-    for x, y, w, (r, g, b) in bars:
-        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0).setFill()
-        p = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            AppKit.NSMakeRect(x, y, w, 2.4), 1.2, 1.2
+        # 暂停态：实心圆角块内部镂空三道圆角条，配合 setTemplate_(True) 自动适配深/浅色菜单栏
+        cutout = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            AppKit.NSMakeRect(1.0, 1.0, 16.0, 16.0), 4.0, 4.0
         )
-        p.fill()
+        for x, y, w in [(3.0, 11.4, 9.0), (3.0, 7.8, 12.0), (3.0, 4.2, 8.3)]:
+            bar = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                AppKit.NSMakeRect(x, y, w, 2.4), 1.2, 1.2
+            )
+            cutout.appendBezierPath_(bar)
+        cutout.setWindingRule_(AppKit.NSEvenOddWindingRule)
+        AppKit.NSColor.blackColor().setFill()
+        cutout.fill()
+        img.unlockFocus()
+        img.setTemplate_(True)
 
-    img.unlockFocus()
-    img.setTemplate_(False)
     return img
 
 

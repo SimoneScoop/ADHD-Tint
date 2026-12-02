@@ -24,34 +24,34 @@ from vision_sync import VisualScrollTracker
 
 
 def create_brand_icon(active=True):
-    """程序化绘制 64x64 高清白底三色条品牌图标（陶土橙 / 芥末黄 / 鼠尾草绿）。"""
+    """程序化绘制 64x64 品牌图标：开启为白底三色条，暂停为纯白圆角块内三道透明镂空。"""
     S = 64
     pm = QPixmap(S, S)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    # 开启：纯白底 + 复古三色条；暂停：纯白底 + 干净中性灰单色条
-    painter.setBrush(QColor(255, 255, 255, 255))
-    painter.setPen(QColor(24, 28, 40, 42))
-    painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
-
     if active:
+        painter.setBrush(QColor(255, 255, 255, 255))
+        painter.setPen(QColor(24, 28, 40, 42))
+        painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
+
         bars = [
             (11, 15, 31, QColor(217, 107, 56)),
             (11, 28, 42, QColor(229, 175, 55)),
             (11, 40, 29, QColor(126, 154, 122)),
         ]
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x, y, w, col in bars:
+            painter.setBrush(col)
+            painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
     else:
-        bars = [
-            (11, 15, 31, QColor(174, 178, 188)),
-            (11, 28, 42, QColor(154, 158, 168)),
-            (11, 40, 29, QColor(184, 188, 198)),
-        ]
-    painter.setPen(Qt.PenStyle.NoPen)
-    for x, y, w, col in bars:
-        painter.setBrush(col)
-        painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
+        painter.setBrush(QColor(255, 255, 255, 245))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        for x, y, w in [(11, 15, 31), (11, 28, 42), (11, 40, 29)]:
+            painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
 
     painter.end()
     return QIcon(pm)

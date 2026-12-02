@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.png" alt="ADHD-Tint Logo" width="84" height="84" />
+  <img src="assets/logo.png" alt="ADHD-Tint Logo" width="84" height="84" />
   <h1>ADHD-Tint Desktop (macOS & Windows)</h1>
   <p><strong>Native Click-Through Reading Overlay & Frosted Focus Window for macOS and Windows</strong></p>
   <p>Add translucent color stripes or a real-time frosted-glass focus window over <strong>any desktop app</strong> — PDFs, Word, Notion, browsers, e-readers, and code editors — with <strong>1:1 local visual scroll sync</strong> and zero interference with clicks or text selection.</p>
@@ -17,14 +17,14 @@
   </p>
 
   <br />
-  <img src="assets/banner.png" alt="ADHD-Tint Desktop Preview Banner" width="100%" />
+  <img src="assets/cover.png" alt="ADHD-Tint Desktop Preview Banner" width="100%" />
 </div>
 
 ---
 
 ## ✨ Why ADHD-Tint Desktop?
 
-Dense walls of black-and-white text in PDFs, contracts, e-books, and long technical documents frequently cause visual stress, line skipping, and losing track of your place for ADHD and neurodivergent readers.
+Dense walls of black-and-white text in PDFs, contracts, e-books, and long technical documents frequently cause visual stress, line skipping, and losing track of your place for ADHD and easily distracted readers.
 
 **ADHD-Tint Desktop** brings click-through translucent reading overlays and a frosted-glass focus window to **both macOS and Windows**, working across every desktop application completely offline.
 

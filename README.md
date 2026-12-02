@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="assets/icon.png" alt="ADHD-Tint Logo" width="84" height="84" />
+  <img src="assets/logo.png" alt="ADHD-Tint Logo" width="84" height="84" />
   <h1>ADHD透卡 · ADHD-Tint Desktop</h1>
-  <p><strong>面向 ADHD 与神经多样性读者的跨平台（macOS & Windows）全屏鼠标穿透阅读透卡</strong></p>
+  <p><strong>面向 ADHD 与P人的跨平台（macOS & Windows）全屏鼠标穿透阅读透卡</strong></p>
   <p>在 PDF、Word、WPS、微信读书、Notion、浏览器、VS Code 等任意桌面应用上方叠加护眼彩色透卡或柔光毛玻璃专注视窗，支持 <strong>1:1 本地画面视觉滚动同步</strong>，100% 不影响点击、选字与滚动。</p>
 
   <p>
@@ -17,7 +17,7 @@
   </p>
 
   <br />
-  <img src="assets/banner.png" alt="ADHD-Tint Desktop Preview Banner" width="100%" />
+  <img src="assets/cover.png" alt="ADHD-Tint Desktop Preview Banner" width="100%" />
 </div>
 
 ---
@@ -115,8 +115,8 @@ adhd-tint-desktop/
 ├── macos/                   # macOS 原生版源码与 .app 打包脚本
 ├── windows/                 # Windows 原生版源码与 .exe 打包脚本
 ├── assets/
-│   ├── icon.png             # 品牌图标
-│   └── banner.png           # 跨平台展示封面
+│   ├── logo.png             # 品牌图标
+│   └── cover.png            # 跨平台展示封面
 ├── README.md
 ├── README_EN.md
 └── LICENSE
