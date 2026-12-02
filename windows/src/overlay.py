@@ -7,8 +7,10 @@ from PySide6.QtWidgets import QWidget
 
 from config import get_active_colors, hex_to_rgb255
 from win32_api import (
+    clip_window_rect,
     exclude_window_from_capture,
     make_window_click_through,
+    move_window_fast,
     set_acrylic_blur,
 )
 
@@ -27,12 +29,14 @@ def _apply_overlay_flags(widget):
 
 
 class AcrylicMaskWindow(QWidget):
-    """专注视窗的独立毛玻璃遮罩子窗（上/下各一，中间自然留出 100% 纯透明阅读槽）。"""
+    """固定尺寸的专注视窗毛玻璃遮罩子窗（只平移不缩放，实现 60fps 零滞后跟手）。"""
 
     def __init__(self):
         super().__init__()
         _apply_overlay_flags(self)
         self._last_blur_key = None
+        self._fixed_size = None
+        self._last_clip = None
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -40,8 +44,28 @@ class AcrylicMaskWindow(QWidget):
         make_window_click_through(hwnd)
         exclude_window_from_capture(hwnd)
 
+    def ensure_fixed_size(self, w, h):
+        sz = (int(w), int(h))
+        if sz != self._fixed_size:
+            self._fixed_size = sz
+            self._last_clip = None
+            self.resize(sz[0], sz[1])
+
+    def move_fast_physical(self, phys_x, phys_y, dpr):
+        hwnd = int(self.winId())
+        # 优先使用 Win32 SetWindowPos(SWP_NOSIZE) 零开销平移，避免 DWM 重建毛玻璃缓存导致滞后
+        if not move_window_fast(hwnd, int(phys_x), int(phys_y)):
+            scale = max(1.0, float(dpr))
+            self.move(int(round(phys_x / scale)), int(round(phys_y / scale)))
+
+    def clip_visible_rect(self, left, top, right, bottom):
+        rect = (int(left), int(top), int(right), int(bottom))
+        if rect != self._last_clip:
+            self._last_clip = rect
+            clip_window_rect(int(self.winId()), *rect)
+
     def sync_blur(self, dark, intensity):
-        alpha = min(215, int(92 + (intensity / 45.0) * 110))
+        alpha = min(200, int(75 + (intensity / 45.0) * 115))
         key = (bool(dark), alpha)
         if key != self._last_blur_key:
             self._last_blur_key = key
@@ -50,10 +74,16 @@ class AcrylicMaskWindow(QWidget):
             exclude_window_from_capture(hwnd)
             set_acrylic_blur(hwnd, enable=True, dark=dark, alpha=alpha)
 
+    def disable_blur(self):
+        if self._last_blur_key is not None or self.isVisible():
+            set_acrylic_blur(int(self.winId()), enable=False)
+        self._last_blur_key = None
+        self._last_clip = None
+
     def paintEvent(self, event):
-        # 透明占位绘制，让 Win32 Acrylic 背景完全透出
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        # 极轻半透明填充，增强 DWM BLURBEHIND 的柔和雾面层次感
+        painter.fillRect(self.rect(), QColor(242, 245, 250, 28))
 
 
 class OverlayCanvasWindow(QWidget):
@@ -63,19 +93,31 @@ class OverlayCanvasWindow(QWidget):
         super().__init__()
         self.cfg = cfg
         self.scroll_phase_y = 0.0
+        self._win32_styled = False
         _apply_overlay_flags(self)
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.ensure_win32_styles(force=True)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._win32_styled = False
+
+    def ensure_win32_styles(self, force=False):
+        if not force and self._win32_styled:
+            return
         hwnd = int(self.winId())
         make_window_click_through(hwnd)
         exclude_window_from_capture(hwnd)
+        self._win32_styled = True
 
     def _compute_content_rect(self):
         w = float(self.width())
         h = float(self.height())
         top_m = max(0.0, float(self.cfg.get("topMargin", 48)))
-        avail_h = max(10.0, h - top_m)
+        bot_m = max(0.0, float(self.cfg.get("bottomMargin", 48)))
+        avail_h = max(10.0, h - top_m - bot_m)
 
         if self.cfg.get("scope", "center") == "full":
             return (0.0, top_m, w, avail_h)
@@ -131,7 +173,7 @@ class OverlayCanvasWindow(QWidget):
             idx += 1
 
     def _paint_window(self, painter, x, y, col_w, avail_h):
-        win_h = max(48.0, float(self.cfg.get("windowHeight", 150)))
+        win_h = min(avail_h, max(48.0, float(self.cfg.get("windowHeight", 150))))
         win_y = float(self.cfg.get("windowY", y + avail_h * 0.4))
         slot_top = max(y, min(y + avail_h - win_h, win_y - win_h / 2.0))
         slot_bottom = slot_top + win_h
@@ -223,8 +265,10 @@ class OverlayController:
             self.canvas.setGeometry(geo)
 
     def _hide_blurs(self):
+        self.top_blur.disable_blur()
         if self.top_blur.isVisible():
             self.top_blur.hide()
+        self.bottom_blur.disable_blur()
         if self.bottom_blur.isVisible():
             self.bottom_blur.hide()
 
@@ -239,7 +283,8 @@ class OverlayController:
         w = float(geo.width())
         h = float(geo.height())
         top_m = max(0.0, float(self.cfg.get("topMargin", 48)))
-        avail_h = max(10.0, h - top_m)
+        bot_m = max(0.0, float(self.cfg.get("bottomMargin", 48)))
+        avail_h = max(10.0, h - top_m - bot_m)
 
         if self.cfg.get("scope", "center") == "full":
             x, col_w = 0.0, w
@@ -247,37 +292,61 @@ class OverlayController:
             col_w = min(w, max(320.0, float(self.cfg.get("width", 1000))))
             x = (w - col_w) / 2.0 + float(self.cfg.get("offsetX", 0))
 
-        win_h = max(48.0, float(self.cfg.get("windowHeight", 150)))
+        win_h = min(avail_h, max(48.0, float(self.cfg.get("windowHeight", 150))))
         win_y = float(self.cfg.get("windowY", top_m + avail_h * 0.4))
         slot_top = max(top_m, min(top_m + avail_h - win_h, win_y - win_h / 2.0))
         slot_bottom = slot_top + win_h
 
-        top_h = int(round(max(0.0, slot_top - top_m)))
-        bot_h = int(round(max(0.0, h - slot_bottom)))
-        xi = geo.x() + int(round(x))
         wi = int(round(col_w))
+        hi = int(round(h))
+        dpr = max(1.0, float(self._screen_dpr))
+
+        # 统一使用同一套物理整数坐标定位与裁切，杜绝 1px 缝隙或溢出顶/底留白
+        phys_geo_x = int(round(geo.x() * dpr))
+        phys_geo_y = int(round(geo.y() * dpr))
+        phys_x = phys_geo_x + int(round(x * dpr))
+        phys_w = int(round(wi * dpr))
+        phys_h = int(round(hi * dpr))
+        phys_top_m = int(round(top_m * dpr))
+        phys_bot_m = int(round(bot_m * dpr))
+        phys_slot_top = int(round(slot_top * dpr))
+        phys_slot_bot = int(round(slot_bottom * dpr))
 
         dark = bool(self.cfg.get("darkMode", False))
         intensity = float(self.cfg.get("intensity", 16))
+        need_raise = False
 
-        if top_h > 2:
-            self.top_blur.setGeometry(xi, geo.y() + int(round(top_m)), wi, top_h)
+        # 关键性能+留白方案：固定全屏高度只平移不缩放（0滞后）+ SetWindowRgn 极速裁切顶/底留白
+        top_vis_h = phys_slot_top - phys_top_m
+        if top_vis_h <= 1:
+            self.top_blur.disable_blur()
+            if self.top_blur.isVisible():
+                self.top_blur.hide()
+        else:
+            self.top_blur.ensure_fixed_size(wi, hi)
             if not self.top_blur.isVisible():
                 self.top_blur.show()
+                need_raise = True
+            self.top_blur.move_fast_physical(phys_x, phys_geo_y + phys_slot_top - phys_h, dpr)
+            self.top_blur.clip_visible_rect(0, max(0, phys_h - top_vis_h), phys_w + 2, phys_h)
             self.top_blur.sync_blur(dark, intensity)
-        else:
-            self.top_blur.hide()
 
-        if bot_h > 2:
-            self.bottom_blur.setGeometry(xi, geo.y() + int(round(slot_bottom)), wi, bot_h)
+        bot_vis_h = (phys_h - phys_bot_m) - phys_slot_bot
+        if bot_vis_h <= 1:
+            self.bottom_blur.disable_blur()
+            if self.bottom_blur.isVisible():
+                self.bottom_blur.hide()
+        else:
+            self.bottom_blur.ensure_fixed_size(wi, hi)
             if not self.bottom_blur.isVisible():
                 self.bottom_blur.show()
+                need_raise = True
+            self.bottom_blur.move_fast_physical(phys_x, phys_geo_y + phys_slot_bot, dpr)
+            self.bottom_blur.clip_visible_rect(0, 0, phys_w + 2, min(phys_h, bot_vis_h))
             self.bottom_blur.sync_blur(dark, intensity)
-        else:
-            self.bottom_blur.hide()
 
-        # 确保绘制投影和边线的画布窗位于两个毛玻璃窗之上
-        self.canvas.raise_()
+        if need_raise:
+            self.canvas.raise_()
 
     def refresh(self):
         self.sync_screen_geometry()
@@ -286,9 +355,10 @@ class OverlayController:
             self.canvas.hide()
             return
 
+        self._update_blur_windows()
         if not self.canvas.isVisible():
             self.canvas.show()
-        self._update_blur_windows()
+        self.canvas.ensure_win32_styles()
         self.canvas.scroll_phase_y = self.scroll_phase_y
         self.canvas.update()
 
@@ -297,7 +367,8 @@ class OverlayController:
         px = float(x_logical) - float(geo.x())
         py = float(y_logical) - float(geo.y())
         top_m = max(0.0, float(self.cfg.get("topMargin", 48)))
-        if py < top_m or py > float(geo.height()):
+        bot_m = max(0.0, float(self.cfg.get("bottomMargin", 48)))
+        if py < top_m or py > float(geo.height()) - bot_m:
             return False
         if self.cfg.get("scope", "center") == "full":
             return 0.0 <= px <= float(geo.width())

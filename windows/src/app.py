@@ -1,26 +1,91 @@
 # -*- coding: utf-8 -*-
-"""ADHD-Tint Windows 桌面版主入口（系统托盘常驻 + 零钩子 1:1 视觉同步 + 60fps 专注视窗）。"""
+"""ADHD-Tint Windows 桌面版主入口（系统托盘 + 原生全局热键 + 异步 Raw Input 2D 视觉同步 + 60fps 专注视窗）。"""
 
+import ctypes
+from ctypes import wintypes
 import os
 import sys
+import time
 
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from win32_api import enable_per_monitor_dpi
+from win32_api import (
+    IS_WINDOWS,
+    RI_MOUSE_LEFT_BUTTON_DOWN,
+    RI_MOUSE_LEFT_BUTTON_UP,
+    WM_HOTKEY,
+    WM_INPUT,
+    enable_per_monitor_dpi,
+    parse_raw_mouse_event,
+    register_global_toggle_hotkey,
+    register_raw_mouse_input,
+    unregister_global_hotkey,
+)
 
 # 必须在 QApplication 初始化前声明 Per-Monitor DPI v2
 enable_per_monitor_dpi()
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QAbstractNativeEventFilter, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from config import I18N, load_config, save_config
 from overlay import OverlayController
 from panel import ControlPanel
 from vision_sync import VisualScrollTracker
+
+GLOBAL_HOTKEY_ID = 1001
+
+
+class Win32NativeEventFilter(QAbstractNativeEventFilter):
+    """拦截隐藏消息窗收到的原生 WM_HOTKEY（一键开关）与异步只读 WM_INPUT（鼠标滚轮唤醒）。"""
+
+    def __init__(self, should_track_scroll, on_hotkey, on_raw_scroll):
+        super().__init__()
+        self._should_track_scroll = should_track_scroll
+        self._on_hotkey = on_hotkey
+        self._on_raw_scroll = on_raw_scroll
+        self._left_down = False
+        self._last_drag_notify = 0.0
+
+    def reset_state(self):
+        self._left_down = False
+        self._last_drag_notify = 0.0
+
+    def nativeEventFilter(self, eventType, message):
+        if not IS_WINDOWS:
+            return False, 0
+        try:
+            if bytes(eventType) != b"windows_generic_MSG":
+                return False, 0
+            msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+            if msg.message == WM_HOTKEY and int(msg.wParam) == GLOBAL_HOTKEY_ID:
+                self._on_hotkey()
+                return True, 0
+
+            if msg.message == WM_INPUT:
+                if not self._should_track_scroll():
+                    return False, 0
+                parsed = parse_raw_mouse_event(msg.lParam)
+                if parsed is not None:
+                    wheel, flags = parsed
+                    if flags & RI_MOUSE_LEFT_BUTTON_DOWN:
+                        self._left_down = True
+                    if flags & RI_MOUSE_LEFT_BUTTON_UP:
+                        self._left_down = False
+
+                    if wheel != 0:
+                        self._on_raw_scroll(wheel)
+                    elif self._left_down:
+                        now = time.monotonic()
+                        if now - self._last_drag_notify >= 0.06:
+                            self._last_drag_notify = now
+                            self._on_raw_scroll(0)
+        except Exception:
+            pass
+        return False, 0
 
 
 def create_brand_icon(active=True):
@@ -67,10 +132,19 @@ class ADHDTintWindowsApp:
         self.qt_app.setWindowIcon(create_brand_icon(True))
 
         self.cfg = load_config()
+        self._last_mode = self.cfg.get("mode", "stripes")
+        self._last_enabled = bool(self.cfg.get("enabled", True))
+
         self.overlay = OverlayController(self.cfg)
         self.vision_tracker = VisualScrollTracker()
         self.panel = ControlPanel(self.cfg, self.on_config_changed)
 
+        self._msg_win = QWidget()
+        self._msg_hwnd = int(self._msg_win.winId())
+        self._hotkey_label = None
+        self._native_filter = None
+
+        self._setup_native_events()
         self._position_panel_initial()
         self._setup_tray()
         self._setup_timer()
@@ -78,6 +152,40 @@ class ADHDTintWindowsApp:
         self.qt_app.aboutToQuit.connect(self._cleanup)
         self.panel.show()
         self.panel.raise_()
+
+    def _setup_native_events(self):
+        if not IS_WINDOWS:
+            return
+        self._native_filter = Win32NativeEventFilter(
+            should_track_scroll=self._should_track_scroll,
+            on_hotkey=self._on_global_hotkey,
+            on_raw_scroll=self._on_raw_scroll,
+        )
+        self.qt_app.installNativeEventFilter(self._native_filter)
+        register_raw_mouse_input(self._msg_hwnd)
+        self._hotkey_label = register_global_toggle_hotkey(self._msg_hwnd, GLOBAL_HOTKEY_ID)
+        if self._hotkey_label:
+            self.panel.set_hotkey_label(self._hotkey_label)
+
+    def _should_track_scroll(self):
+        return (
+            bool(self.cfg.get("enabled", True))
+            and self.cfg.get("mode", "stripes") == "stripes"
+            and bool(self.cfg.get("stripeScrollSync", True))
+        )
+
+    def _on_global_hotkey(self):
+        self._menu_toggle_overlay()
+
+    def _on_raw_scroll(self, wheel_delta):
+        if not self._should_track_scroll():
+            return
+        pt = QCursor.pos()
+        if self.panel.isVisible() and self.panel.frameGeometry().contains(pt):
+            return
+        if wheel_delta != 0 and not self.overlay.is_point_in_overlay(pt.x(), pt.y()):
+            return
+        self.vision_tracker.notify_scroll(self.overlay, pt.x(), wheel_delta=wheel_delta)
 
     def _t(self, key):
         lang = self.cfg.get("lang", "zh")
@@ -103,11 +211,17 @@ class ADHDTintWindowsApp:
         enabled = bool(self.cfg.get("enabled", True))
         mode = self.cfg.get("mode", "stripes")
         self.tray.setIcon(create_brand_icon(enabled))
-        self.tray.setToolTip(self._t("app_name"))
+        tip = self._t("app_name")
+        if self._hotkey_label:
+            tip = f"{tip} ({self._hotkey_label})"
+        self.tray.setToolTip(tip)
 
         menu = QMenu()
 
-        act_toggle = QAction(self._t("toggle_off") if enabled else self._t("toggle_on"), menu)
+        toggle_label = self._t("toggle_off") if enabled else self._t("toggle_on")
+        if self._hotkey_label:
+            toggle_label = f"{toggle_label} ({self._hotkey_label})"
+        act_toggle = QAction(toggle_label, menu)
         act_toggle.triggered.connect(self._menu_toggle_overlay)
         menu.addAction(act_toggle)
 
@@ -164,17 +278,26 @@ class ADHDTintWindowsApp:
         if mode == "window":
             self.overlay.update_mouse_y()
         elif mode == "stripes" and self.cfg.get("stripeScrollSync", True):
-            pt = QCursor.pos()
-            new_phase = self.vision_tracker.tick(self.overlay, pt.x())
+            new_phase = self.vision_tracker.tick(self.overlay)
             if new_phase is not None:
                 self.overlay.set_scroll_phase(new_phase)
 
     def on_config_changed(self):
         save_config(self.cfg)
-        if not self.cfg.get("enabled", True) or self.cfg.get("mode") != "stripes":
-            self.vision_tracker.reset()
+        cur_mode = self.cfg.get("mode", "stripes")
+        cur_enabled = bool(self.cfg.get("enabled", True))
+        state_switched = (cur_mode != self._last_mode) or (cur_enabled != self._last_enabled)
+
+        if state_switched or not cur_enabled or cur_mode != "stripes" or not self.cfg.get("stripeScrollSync", True):
+            self.vision_tracker.reset(with_cooldown=True)
+            if self._native_filter is not None:
+                self._native_filter.reset_state()
+
+        self._last_mode = cur_mode
+        self._last_enabled = cur_enabled
+
         self.overlay.refresh()
-        if self.panel.isVisible():
+        if state_switched and self.panel.isVisible():
             self.panel.raise_()
         self._rebuild_tray_menu()
 
@@ -203,6 +326,13 @@ class ADHDTintWindowsApp:
         self.panel.activateWindow()
 
     def _cleanup(self):
+        if self._native_filter is not None:
+            try:
+                self.qt_app.removeNativeEventFilter(self._native_filter)
+            except Exception:
+                pass
+        if IS_WINDOWS:
+            unregister_global_hotkey(self._msg_hwnd, GLOBAL_HOTKEY_ID)
         self.vision_tracker.close()
 
     def run(self):
