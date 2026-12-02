@@ -19,28 +19,37 @@ from vision_sync import VisualScrollTracker
 
 
 def create_status_bar_icon(active=True):
-    """程序化绘制 18x18pt 黑底三色条菜单栏图标（与浏览器版品牌一致）。"""
+    """程序化绘制 18x18pt 白底三色条菜单栏图标（陶土橙 / 芥末黄 / 鼠尾草绿）。"""
     size = AppKit.NSMakeSize(18, 18)
     img = AppKit.NSImage.alloc().initWithSize_(size)
     img.lockFocus()
 
-    bg_alpha = 0.95 if active else 0.40
-    AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.094, 0.094, 0.106, bg_alpha).setFill()
+    # 开启：纯白底 + 复古三色条；暂停：纯白底 + 干净浅灰单色条（避免半透明发灰脏感）
+    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 1.0, 1.0, 0.96).setFill()
     badge = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-        AppKit.NSMakeRect(1, 1, 16, 16), 4.0, 4.0
+        AppKit.NSMakeRect(1.0, 1.0, 16.0, 16.0), 4.0, 4.0
     )
     badge.fill()
+    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.09, 0.11, 0.16, 0.20).setStroke()
+    badge.setLineWidth_(0.8)
+    badge.stroke()
 
-    bars = [
-        (4.0, 12.0, 10.0, (0.43, 0.91, 0.72)),
-        (3.2, 8.2, 11.6, (0.49, 0.83, 0.99)),
-        (4.8, 4.4, 8.4, (0.99, 0.88, 0.28)),
-    ]
-    bar_alpha = 1.0 if active else 0.45
+    if active:
+        bars = [
+            (3.0, 11.4, 9.0, (0.851, 0.420, 0.220)),
+            (3.0, 7.8, 12.0, (0.898, 0.686, 0.216)),
+            (3.0, 4.2, 8.3, (0.494, 0.604, 0.478)),
+        ]
+    else:
+        bars = [
+            (3.0, 11.4, 9.0, (0.68, 0.70, 0.74)),
+            (3.0, 7.8, 12.0, (0.60, 0.62, 0.66)),
+            (3.0, 4.2, 8.3, (0.72, 0.74, 0.78)),
+        ]
     for x, y, w, (r, g, b) in bars:
-        AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, bar_alpha).setFill()
+        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0).setFill()
         p = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            AppKit.NSMakeRect(x, y, w, 2.0), 1.0, 1.0
+            AppKit.NSMakeRect(x, y, w, 2.4), 1.2, 1.2
         )
         p.fill()
 

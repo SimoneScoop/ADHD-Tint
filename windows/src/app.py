@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ADHD-Tint Windows 桌面版主入口（系统托盘常驻 + 1:1 视觉滚动同步 + 60fps 专注视窗）。"""
+"""ADHD-Tint Windows 桌面版主入口（系统托盘常驻 + 零钩子 1:1 视觉同步 + 60fps 专注视窗）。"""
 
 import os
 import sys
@@ -8,13 +8,13 @@ SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from win32_api import GlobalMouseActivityHook, enable_per_monitor_dpi
+from win32_api import enable_per_monitor_dpi
 
 # 必须在 QApplication 初始化前声明 Per-Monitor DPI v2
 enable_per_monitor_dpi()
 
-from PySide6.QtCore import QObject, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from config import I18N, load_config, save_config
@@ -24,36 +24,37 @@ from vision_sync import VisualScrollTracker
 
 
 def create_brand_icon(active=True):
-    """程序化绘制 64x64 高清黑底三色条品牌图标（与 macOS 与浏览器版完全一致）。"""
+    """程序化绘制 64x64 高清白底三色条品牌图标（陶土橙 / 芥末黄 / 鼠尾草绿）。"""
     S = 64
     pm = QPixmap(S, S)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    bg_a = 245 if active else 110
-    painter.setBrush(QColor(24, 24, 27, bg_a))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(4, 4, S - 8, S - 8, 14, 14)
+    # 开启：纯白底 + 复古三色条；暂停：纯白底 + 干净中性灰单色条
+    painter.setBrush(QColor(255, 255, 255, 255))
+    painter.setPen(QColor(24, 28, 40, 42))
+    painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
 
-    bar_a = 255 if active else 130
-    bars = [
-        (16, 17, 32, QColor(110, 232, 184, bar_a)),
-        (13, 29, 38, QColor(125, 212, 252, bar_a)),
-        (19, 41, 26, QColor(252, 224, 71, bar_a)),
-    ]
+    if active:
+        bars = [
+            (11, 15, 31, QColor(217, 107, 56)),
+            (11, 28, 42, QColor(229, 175, 55)),
+            (11, 40, 29, QColor(126, 154, 122)),
+        ]
+    else:
+        bars = [
+            (11, 15, 31, QColor(174, 178, 188)),
+            (11, 28, 42, QColor(154, 158, 168)),
+            (11, 40, 29, QColor(184, 188, 198)),
+        ]
+    painter.setPen(Qt.PenStyle.NoPen)
     for x, y, w, col in bars:
         painter.setBrush(col)
-        painter.drawRoundedRect(x, y, w, 6, 3, 3)
+        painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
 
     painter.end()
     return QIcon(pm)
-
-
-class ActivityBridge(QObject):
-    """将后台 Win32 鼠标钩子线程的事件安全桥接到 Qt 主线程。"""
-
-    activity = Signal(str, int, int)
 
 
 class ADHDTintWindowsApp:
@@ -72,7 +73,6 @@ class ADHDTintWindowsApp:
 
         self._position_panel_initial()
         self._setup_tray()
-        self._setup_activity_hook()
         self._setup_timer()
 
         self.qt_app.aboutToQuit.connect(self._cleanup)
@@ -142,7 +142,7 @@ class ADHDTintWindowsApp:
         menu.addAction(act_quit)
 
         self.tray.setContextMenu(menu)
-        self._tray_menu_ref = menu  # 保持引用防止被 GC
+        self._tray_menu_ref = menu
 
     def _on_tray_activated(self, reason):
         if reason in (
@@ -150,34 +150,6 @@ class ADHDTintWindowsApp:
             QSystemTrayIcon.ActivationReason.DoubleClick,
         ):
             self._show_panel()
-
-    def _setup_activity_hook(self):
-        self.bridge = ActivityBridge()
-        self.bridge.activity.connect(self._on_global_activity)
-        self.mouse_hook = GlobalMouseActivityHook(
-            lambda kind, px, py: self.bridge.activity.emit(kind, px, py)
-        )
-        self.mouse_hook.start()
-
-    def _on_global_activity(self, kind, phys_x, phys_y):
-        if not self.cfg.get("enabled", True):
-            return
-        if self.cfg.get("mode", "stripes") != "stripes":
-            return
-        if not self.cfg.get("stripeScrollSync", True):
-            return
-
-        dpr = max(1.0, float(self.overlay.screen_dpr()))
-        lx = float(phys_x) / dpr
-        ly = float(phys_y) / dpr
-
-        # 排除在控制面板上方滚动
-        if self.panel.isVisible() and self.panel.frameGeometry().contains(int(lx), int(ly)):
-            return
-        if kind == "wheel" and not self.overlay.is_point_in_overlay(lx, ly):
-            return
-
-        self.vision_tracker.notify_activity(self.overlay, lx)
 
     def _setup_timer(self):
         self.timer = QTimer(self.qt_app)
@@ -192,7 +164,8 @@ class ADHDTintWindowsApp:
         if mode == "window":
             self.overlay.update_mouse_y()
         elif mode == "stripes" and self.cfg.get("stripeScrollSync", True):
-            new_phase = self.vision_tracker.tick(self.overlay)
+            pt = QCursor.pos()
+            new_phase = self.vision_tracker.tick(self.overlay, pt.x())
             if new_phase is not None:
                 self.overlay.set_scroll_phase(new_phase)
 
@@ -230,7 +203,6 @@ class ADHDTintWindowsApp:
         self.panel.activateWindow()
 
     def _cleanup(self):
-        self.mouse_hook.stop()
         self.vision_tracker.close()
 
     def run(self):

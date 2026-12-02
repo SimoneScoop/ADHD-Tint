@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""使用 macOS 原生 Quartz/AppKit 直接生成标准多分辨率 AppIcon.icns。"""
+"""使用 macOS 原生 Quartz/AppKit 直接生成标准多分辨率白底三色条 AppIcon.icns。"""
 
 import os
 import struct
 import sys
 import AppKit
+import Foundation
 import Quartz
-from Foundation import NSData
 
 
 def render_icon_png_bytes(size):
@@ -19,7 +19,7 @@ def render_icon_png_bytes(size):
     AppKit.NSGraphicsContext.saveGraphicsState()
     AppKit.NSGraphicsContext.setCurrentContext_(ns_ctx)
 
-    # macOS 规范圆角底板（留约 10% 呼吸边距）
+    # macOS 规范圆角纯白底板（留约 9.8% 呼吸边距）
     pad = S * 0.098
     rect_s = S - pad * 2
     radius = rect_s * 0.225
@@ -27,27 +27,27 @@ def render_icon_png_bytes(size):
     badge = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
         AppKit.NSMakeRect(pad, pad, rect_s, rect_s), radius, radius
     )
-    AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.094, 0.094, 0.106, 1.0).setFill()
+    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 1.0, 1.0, 1.0).setFill()
     badge.fill()
 
-    if S >= 64:
-        AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(1.0, 1.0, 1.0, 0.12).setStroke()
-        badge.setLineWidth_(max(1.0, S * 0.006))
-        badge.stroke()
+    # 极克制的浅灰微描边，确保浅色桌面/窗口下依然清晰有边界
+    AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.09, 0.11, 0.16, 0.09).setStroke()
+    badge.setLineWidth_(max(1.0, S * 0.008))
+    badge.stroke()
 
-    # 三道标志性柔和透卡横条（薄荷绿 / 晴空蓝 / 暖柠黄）
+    # 精准复刻：左对齐三道饱满复古印刷圆角横条（陶土橙 / 芥末黄 / 鼠尾草绿）
     bars = [
-        (0.24, 0.635, 0.52, (0.43, 0.91, 0.72)),
-        (0.19, 0.450, 0.62, (0.49, 0.83, 0.99)),
-        (0.28, 0.265, 0.44, (0.99, 0.88, 0.28)),
+        (0.125, 0.640, 0.560, (0.851, 0.420, 0.220)),  # 陶土橙 #D96B38
+        (0.125, 0.422, 0.750, (0.898, 0.686, 0.216)),  # 芥末黄 #E5AF37
+        (0.125, 0.205, 0.520, (0.494, 0.604, 0.478)),  # 鼠尾草绿 #7E9A7A
     ]
-    bar_h = rect_s * 0.105
+    bar_h = rect_s * 0.155
     bar_r = bar_h / 2.0
     for fx, fy, fw, (r, g, b) in bars:
         bx = pad + rect_s * fx
         by = pad + rect_s * fy
         bw = rect_s * fw
-        AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 1.0).setFill()
+        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, 1.0).setFill()
         p = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
             AppKit.NSMakeRect(bx, by, bw, bar_h), bar_r, bar_r
         )
@@ -56,7 +56,7 @@ def render_icon_png_bytes(size):
     AppKit.NSGraphicsContext.restoreGraphicsState()
     cg_img = Quartz.CGBitmapContextCreateImage(ctx)
 
-    data = Foundation_mutable_data()
+    data = Foundation.NSMutableData.data()
     dest = Quartz.CGImageDestinationCreateWithData(data, "public.png", 1, None)
     Quartz.CGImageDestinationAddImage(dest, cg_img, None)
     if not Quartz.CGImageDestinationFinalize(dest):
@@ -64,13 +64,7 @@ def render_icon_png_bytes(size):
     return bytes(data)
 
 
-def Foundation_mutable_data():
-    import Foundation
-    return Foundation.NSMutableData.data()
-
-
 def generate_icns(out_icns):
-    # 标准 Apple ICNS PNG 块映射（覆盖 16px ~ 1024px @2x 全分辨率）
     entries = [
         (b"icp4", 16),
         (b"icp5", 32),

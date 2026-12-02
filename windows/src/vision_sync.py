@@ -81,9 +81,11 @@ class VisualScrollTracker:
     ANCHOR_HANDOFF_PX = 52.0
     MIN_NCC_SCORE = 0.72
     ACTIVE_WINDOW_SEC = 1.25
+    IDLE_POLL_INTERVAL = 0.18  # 待机时约 5.5Hz 极轻探测；一旦动了立刻升频至 60fps
 
     def __init__(self):
         self.active_until = 0.0
+        self.last_sample_time = 0.0
         self.sample_region = None  # {"left": int, "top": int, "width": int, "height": int} 物理像素
         self.sample_dpr = 1.0
         self.anchor_sig = None
@@ -163,17 +165,19 @@ class VisualScrollTracker:
         except Exception:
             return None
 
-    def notify_activity(self, overlay_ctrl, mouse_x_logical):
+    def tick(self, overlay_ctrl, mouse_x_logical):
+        """零鼠标钩子自适应视觉追踪：待机 5.5Hz 轻量探测，检测到滚动瞬间自动升频至 60fps。"""
         if self._sct is None:
-            return
+            return None
         now = time.monotonic()
-        was_idle = now > self.active_until
-        self.active_until = now + self.ACTIVE_WINDOW_SEC
+        is_active = now <= self.active_until
+        if not is_active and (now - self.last_sample_time) < self.IDLE_POLL_INTERVAL:
+            return None
+        self.last_sample_time = now
 
         mx = float(mouse_x_logical)
         moved_pane = (self.last_mouse_x is not None) and (abs(mx - self.last_mouse_x) > 180.0)
-
-        if was_idle or moved_pane or self.anchor_sig is None or self.sample_region is None:
+        if self.sample_region is None or (not is_active and moved_pane):
             self.last_mouse_x = mx
             self.sample_region = self._compute_sample_region(overlay_ctrl, mx)
             res = self._capture_signature(self.sample_region)
@@ -183,17 +187,6 @@ class VisualScrollTracker:
                 self.anchor_phase = float(overlay_ctrl.scroll_phase_y)
                 self.prev_sig = sig
                 self.prev_phase = self.anchor_phase
-
-    def tick(self, overlay_ctrl):
-        if self._sct is None:
-            return None
-        now = time.monotonic()
-        if now > self.active_until:
-            if self.anchor_sig is not None:
-                self.anchor_sig = None
-                self.prev_sig = None
-            return None
-        if self.sample_region is None:
             return None
 
         res = self._capture_signature(self.sample_region)
@@ -216,6 +209,8 @@ class VisualScrollTracker:
         shift_down_raw, score = match_vertical_shift(self.anchor_sig, curr_sig, max_sh)
         if score >= self.MIN_NCC_SCORE:
             shift_down_logical = shift_down_raw / max(0.5, scale)
+            if abs(shift_down_logical) >= 0.6:
+                self.active_until = now + self.ACTIVE_WINDOW_SEC
             new_phase = self.anchor_phase - shift_down_logical
             if abs(shift_down_raw) >= handoff_px:
                 self.anchor_sig = curr_sig
@@ -227,6 +222,7 @@ class VisualScrollTracker:
         if self.prev_sig is not None and len(self.prev_sig) == len(curr_sig):
             step_down_raw, step_score = match_vertical_shift(self.prev_sig, curr_sig, max_sh)
             if step_score >= self.MIN_NCC_SCORE:
+                self.active_until = now + self.ACTIVE_WINDOW_SEC
                 step_down_logical = step_down_raw / max(0.5, scale)
                 new_phase = self.prev_phase - step_down_logical
                 self.anchor_sig = curr_sig

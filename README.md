@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/icon.png" alt="ADHD-Tint Logo" width="84" height="84" />
   <h1>ADHD透卡 · ADHD-Tint Desktop</h1>
-  <p><strong>面向 ADHD 与P人的跨平台（macOS & Windows）全屏鼠标穿透阅读透卡</strong></p>
+  <p><strong>面向 ADHD 与神经多样性读者的跨平台（macOS & Windows）全屏鼠标穿透阅读透卡</strong></p>
   <p>在 PDF、Word、WPS、微信读书、Notion、浏览器、VS Code 等任意桌面应用上方叠加护眼彩色透卡或柔光毛玻璃专注视窗，支持 <strong>1:1 本地画面视觉滚动同步</strong>，100% 不影响点击、选字与滚动。</p>
 
   <p>

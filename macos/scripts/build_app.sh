@@ -75,7 +75,7 @@ elif [ -x "/opt/homebrew/bin/python3" ]; then
 else
   PYTHON_BIN="$(command -v python3)"
 fi
-if [ "$(uname -m)" = "arm64" ]; then
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
   exec arch -arm64 "$PYTHON_BIN" "$RESOURCES/src/app.py" "$@"
 else
   exec "$PYTHON_BIN" "$RESOURCES/src/app.py" "$@"

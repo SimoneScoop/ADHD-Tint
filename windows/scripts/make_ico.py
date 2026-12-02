@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""使用 PySide6 矢量绘制并生成标准多分辨率 Windows AppIcon.ico（16~256px）。"""
+"""使用 PySide6 矢量绘制并生成标准多分辨率白底三色条 Windows AppIcon.ico（16~256px）。"""
 
 import os
 import struct
@@ -21,19 +21,19 @@ def render_png_bytes(size):
     rect_s = S - pad * 2
     radius = rect_s * 0.225
 
-    painter.setBrush(QColor(24, 24, 27, 255))
-    if S >= 48:
-        painter.setPen(QPen(QColor(255, 255, 255, 32), max(1.0, S * 0.01)))
-    else:
-        painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(int(round(pad)), int(round(pad)), int(round(rect_s)), int(round(rect_s)), radius, radius)
+    painter.setBrush(QColor(255, 255, 255, 255))
+    painter.setPen(QPen(QColor(24, 28, 40, 26), max(1.0, S * 0.012)))
+    painter.drawRoundedRect(
+        int(round(pad)), int(round(pad)), int(round(rect_s)), int(round(rect_s)), radius, radius
+    )
 
+    # 左对齐三道饱满复古印刷圆角横条（陶土橙 / 芥末黄 / 鼠尾草绿）
     bars = [
-        (0.24, 0.260, 0.52, QColor(110, 232, 184)),
-        (0.19, 0.445, 0.62, QColor(125, 212, 252)),
-        (0.28, 0.630, 0.44, QColor(252, 224, 71)),
+        (0.125, 0.205, 0.560, QColor(217, 107, 56)),   # #D96B38
+        (0.125, 0.423, 0.750, QColor(229, 175, 55)),   # #E5AF37
+        (0.125, 0.640, 0.520, QColor(126, 154, 122)),  # #7E9A7A
     ]
-    bar_h = max(2.0, rect_s * 0.105)
+    bar_h = max(2.0, rect_s * 0.155)
     bar_r = bar_h / 2.0
     painter.setPen(Qt.PenStyle.NoPen)
     for fx, fy, fw, col in bars:
