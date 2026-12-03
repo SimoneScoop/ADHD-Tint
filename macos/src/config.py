@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ADHD-Tint macOS 桌面版配置、内置与自定义收藏配色及双语字典管理。"""
+"""ADHD-Tint macOS 桌面版配置（全屏比例自适应、零 px 单位、收藏配色及双语字典）。"""
 
 import colorsys
 import json
@@ -28,18 +28,18 @@ BUILTIN_PALETTES = {
         "defaultEnabled": [True, True, True, True, False],
     },
     "calm": {
-        "colors": ["#059669", "#d97706", "#0284c7", "#dc2626", "#4f46e5"],
+        "colors": ["#059669", "#c98a5b", "#0284c7", "#dc2626", "#4f46e5"],
         "defaultEnabled": [True, True, True, False, False],
     },
 }
 
-# 与浏览器版一致的 14 个精选护眼色豆
 QUICK_SWATCHES = [
     "#ef4444", "#f97316", "#f59e0b", "#eab308", "#84cc16", "#22c55e", "#10b981",
     "#14b8a6", "#06b6d4", "#0ea5e9", "#3b82f6", "#6366f1", "#a855f7", "#ec4899",
 ]
 
-PALETTE_ORDER = ["contrast", "duo", "fresh", "pastel", "calm"]
+PALETTE_ORDER = ["calm", "contrast", "duo", "fresh", "pastel"]
+STRIPE_DIVIDER_WIDTHS = (0.0, 1.0, 2.0, 3.0, 5.0, 7.0)
 
 I18N = {
     "zh": {
@@ -47,45 +47,49 @@ I18N = {
         "panel_title": "ADHD透卡 · ADHD-Tint",
         "lang_btn": "EN",
         "toggle_on": "开启屏幕透卡",
-        "toggle_off": "暂停屏幕透卡",
-        "mode_label": "透卡模式（二选一）",
+        "toggle_off": "关闭屏幕透卡",
+        "power_on": "开",
+        "power_off": "关",
         "mode_stripes": "彩色透卡",
         "mode_window": "专注视窗",
-        "palette_label": "配色方案（点色块换色，勾下方启用）",
         "shuffle": "换序",
-        "save_pal": "+ 收藏",
+        "save_pal": "收藏",
         "del_pal": "删除",
         "reset_pal": "重置",
-        "save_placeholder": "输入方案名（如：蓝黄护眼）",
+        "save_placeholder": "输入配色名",
         "save_ok": "保存",
         "save_cancel": "取消",
         "default_pal_name": "我的配色",
-        "picker_title": "色块 #{} 选色（点选色豆或拖彩虹条）",
+        "picker_title": "色块 #{} 选色",
         "picker_done": "完成",
-        "opacity": "透卡浓度",
+        "opacity": "浓度",
         "stripe_height": "透卡行高",
-        "stripe_offset": "透卡上下微调（避开压字）",
-        "stripe_scroll_sync": "画面视觉同步（1:1 粘住文字）",
-        "vision_need_perm": "⚠ 请在录屏列表打开「python3」开关后重启",
+        "stripe_divider": "分割线",
+        "divider_labels": ["无", "极细", "细", "中", "粗", "加粗"],
+        "stripe_offset": "上下微调",
+        "stripe_scroll_sync": "滚轮同步",
+        "vision_need_perm": "请在录屏列表开启 python3 后重启",
         "vision_grant_btn": "去授权",
-        "window_height": "专注视窗高度",
-        "window_frosted": "柔光毛玻璃虚化周边（关闭则暗色压暗）",
-        "window_clear": "视窗纯透明（无底色）",
+        "window_height": "视窗高度",
+        "window_frosted": "毛玻璃虚化",
+        "window_clear": "视窗纯透明",
         "window_lock": "定格视窗",
-        "window_unlock": "解锁随行",
-        "step_up": "↑ 上移",
-        "step_down": "↓ 下移",
-        "dark_mode": "深色屏幕适配",
-        "scope_label": "覆盖区域",
-        "scope_center": "正文宽度",
-        "scope_full": "铺满全屏",
-        "width": "透卡宽度",
-        "offset_x": "左右微调",
-        "top_margin": "顶部避让留白",
-        "hide_panel": "仅留透卡（收起面板）",
-        "footer_tip": "全屏鼠标穿透 · 顶部菜单栏图标随时唤醒",
-        "menu_show_panel": "打开调节面板",
+        "window_unlock": "已定格",
+        "step_up": "上移",
+        "step_down": "下移",
+        "dark_mode": "深色屏幕",
+        "width_pct": "宽度",
+        "width_full_tag": "全屏",
+        "reset_full": "重置全屏",
+        "pos_x": "左右位置",
+        "top_margin": "顶部留白",
+        "bottom_margin": "底部留白",
+        "hide_panel": "收起面板",
+        "footer_tip": "⌥+T 开关 · 收起变悬浮微标",
+        "menu_show_panel": "打开调节面板 (⌥+P)",
         "menu_lock_window": "定格 / 解锁专注视窗",
+        "menu_hide_pill": "隐藏桌面悬浮微标",
+        "menu_show_pill": "显示桌面悬浮微标",
         "menu_quit": "退出 ADHD透卡",
         "palettes": {
             "contrast": "冷暖交替",
@@ -101,44 +105,48 @@ I18N = {
         "lang_btn": "中",
         "toggle_on": "Enable Screen Overlay",
         "toggle_off": "Pause Screen Overlay",
-        "mode_label": "Overlay Mode",
-        "mode_stripes": "Color Stripes",
-        "mode_window": "Focus Window",
-        "palette_label": "Palette (Click swatch to pick color)",
+        "power_on": "On",
+        "power_off": "Off",
+        "mode_stripes": "Stripes",
+        "mode_window": "Focus",
         "shuffle": "Shuffle",
-        "save_pal": "+ Save",
-        "del_pal": "Delete",
+        "save_pal": "Save",
+        "del_pal": "Del",
         "reset_pal": "Reset",
-        "save_placeholder": "Palette name (e.g. Soft Blue)",
+        "save_placeholder": "Palette name",
         "save_ok": "Save",
         "save_cancel": "Cancel",
         "default_pal_name": "My Palette",
-        "picker_title": "Swatch #{} (Pick or drag spectrum)",
+        "picker_title": "Swatch #{}",
         "picker_done": "Done",
-        "opacity": "Tint Opacity",
-        "stripe_height": "Stripe Height",
-        "stripe_offset": "Vertical Align",
-        "stripe_scroll_sync": "Visual Scroll Sync (1:1 Lock)",
-        "vision_need_perm": "⚠ Enable 'python3' in Screen Recording & reopen",
+        "opacity": "Opacity",
+        "stripe_height": "Stripe Size",
+        "stripe_divider": "Divider",
+        "divider_labels": ["Off", "Hair", "Thin", "Med", "Thick", "Bold"],
+        "stripe_offset": "V-Align",
+        "stripe_scroll_sync": "Scroll Sync",
+        "vision_need_perm": "Enable python3 in Screen Recording",
         "vision_grant_btn": "Authorize",
-        "window_height": "Window Height",
-        "window_frosted": "Frosted Glass Blur (Off = Dim)",
-        "window_clear": "Clear Reading Slot (No Tint)",
-        "window_lock": "Lock Window",
-        "window_unlock": "Unlock",
-        "step_up": "↑ Up",
-        "step_down": "↓ Down",
-        "dark_mode": "Dark Screen Mode",
-        "scope_label": "Coverage",
-        "scope_center": "Center Column",
-        "scope_full": "Full Screen",
-        "width": "Overlay Width",
-        "offset_x": "Horizontal Shift",
-        "top_margin": "Top Safe Margin",
-        "hide_panel": "Hide Panel (Keep Overlay)",
-        "footer_tip": "100% Click-Through · Reopen from Menu Bar",
-        "menu_show_panel": "Open Control Panel",
+        "window_height": "Slot Height",
+        "window_frosted": "Frosted Blur",
+        "window_clear": "Clear Slot",
+        "window_lock": "Lock Slot",
+        "window_unlock": "Locked",
+        "step_up": "Up",
+        "step_down": "Down",
+        "dark_mode": "Dark Screen",
+        "width_pct": "Width",
+        "width_full_tag": "Full",
+        "reset_full": "Full Screen",
+        "pos_x": "H-Position",
+        "top_margin": "Top Margin",
+        "bottom_margin": "Bottom Margin",
+        "hide_panel": "Hide Panel",
+        "footer_tip": "⌥+T Toggle · Mini Pill",
+        "menu_show_panel": "Open Control Panel (⌥+P)",
         "menu_lock_window": "Lock / Unlock Focus Window",
+        "menu_hide_pill": "Hide Floating Pill",
+        "menu_show_pill": "Show Floating Pill",
         "menu_quit": "Quit ADHD-Tint",
         "palettes": {
             "contrast": "Warm & Cool",
@@ -152,25 +160,27 @@ I18N = {
 
 
 def default_config():
-    p = BUILTIN_PALETTES["contrast"]
+    p = BUILTIN_PALETTES["calm"]
     return {
         "lang": "zh",
         "enabled": True,
         "mode": "stripes",          # "stripes" | "window"
-        "paletteKey": "contrast",
+        "paletteKey": "calm",
         "colors": list(p["colors"]),
         "enabledFlags": list(p["defaultEnabled"]),
         "customPalettes": [],
-        "intensity": 16,
+        "intensity": 40,            # 彩色透卡浓度 5 ~ 100 (%)，默认 40%
+        "windowIntensity": 40,      # 专注视窗浓度 5 ~ 100 (%)，默认 40%
         "darkMode": False,
-        "scope": "center",
-        "width": 1000,
-        "offsetX": 0,
-        "topMargin": 56,
-        "stripeHeight": 110,
-        "stripeOffsetY": 0,
+        "widthPct": 100,            # 20 ~ 100，默认 100% 即全屏
+        "posXPct": 50,              # 0 ~ 100，0 贴最左，100 贴最右
+        "topMarginPct": 5,          # 0 ~ 25 (%)
+        "bottomMarginPct": 5,       # 0 ~ 25 (%)
+        "stripeHeightPct": 12,      # 4 ~ 68 (%)，最大 68% 保证任何屏幕显 1~2 块
+        "stripeDivider": 1,         # 0=无, 1=极细, 2=细, 3=中, 4=粗, 5=加粗
+        "stripeOffsetPct": 0,       # 0 ~ 100 (%)
         "stripeScrollSync": True,
-        "windowHeight": 150,
+        "windowHeightPct": 16,      # 6 ~ 45 (%)
         "windowFrosted": True,
         "windowClearSlot": True,
         "windowLocked": False,
@@ -193,8 +203,19 @@ def load_config():
 
     if cfg.get("mode") not in ("stripes", "window"):
         cfg["mode"] = "stripes"
+    cfg["intensity"] = max(5, min(100, int(cfg.get("intensity", 40))))
+    cfg["windowIntensity"] = max(5, min(100, int(cfg.get("windowIntensity", 40))))
+    cfg["widthPct"] = max(20, min(100, int(cfg.get("widthPct", 100))))
+    cfg["posXPct"] = max(0, min(100, int(cfg.get("posXPct", 50))))
+    cfg["topMarginPct"] = max(0, min(25, int(cfg.get("topMarginPct", 5))))
+    cfg["bottomMarginPct"] = max(0, min(25, int(cfg.get("bottomMarginPct", 5))))
+    cfg["stripeHeightPct"] = max(4, min(68, int(cfg.get("stripeHeightPct", 12))))
+    cfg["stripeDivider"] = max(0, min(5, int(cfg.get("stripeDivider", 1))))
+    cfg["stripeOffsetPct"] = max(0, min(100, int(cfg.get("stripeOffsetPct", 0))))
+    cfg["windowHeightPct"] = max(6, min(45, int(cfg.get("windowHeightPct", 16))))
+
     if not isinstance(cfg.get("colors"), list) or len(cfg["colors"]) != 5:
-        cfg["colors"] = list(BUILTIN_PALETTES["contrast"]["colors"])
+        cfg["colors"] = list(BUILTIN_PALETTES["calm"]["colors"])
     if not isinstance(cfg.get("enabledFlags"), list) or len(cfg["enabledFlags"]) != 5:
         cfg["enabledFlags"] = [True, True, True, False, False]
     if not any(cfg["enabledFlags"]):
@@ -249,7 +270,6 @@ def hex_to_rgba(hex_str, alpha=1.0):
 
 
 def hue_to_hex(hue_0_to_1):
-    """将 0..1 的色相值转换为鲜明护眼的高辨识 HEX 颜色。"""
     h = max(0.0, min(1.0, float(hue_0_to_1)))
     r, g, b = colorsys.hsv_to_rgb(h, 0.78, 0.92)
     return "#{:02x}{:02x}{:02x}".format(
@@ -287,8 +307,8 @@ def add_custom_palette(cfg, name):
 def delete_custom_palette(cfg, pal_id):
     items = cfg.get("customPalettes", [])
     cfg["customPalettes"] = [it for it in items if it.get("id") != pal_id]
-    cfg["paletteKey"] = "contrast"
-    pal = BUILTIN_PALETTES["contrast"]
+    cfg["paletteKey"] = "calm"
+    pal = BUILTIN_PALETTES["calm"]
     cfg["colors"] = list(pal["colors"])
     cfg["enabledFlags"] = list(pal["defaultEnabled"])
 

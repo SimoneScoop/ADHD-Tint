@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ADHD-Tint Windows 桌面版主入口（系统托盘 + 原生全局热键 + 异步 Raw Input 2D 视觉同步 + 60fps 专注视窗）。"""
+"""ADHD-Tint Windows 桌面版主入口（系统托盘 + 原生热键 + Raw Input 2D 视觉同步 + 真 Acrylic 毛玻璃 + 开发日志）。"""
 
 import ctypes
 from ctypes import wintypes
@@ -10,6 +10,11 @@ import time
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
+
+from debug_log import init_log, install_excepthook, log, open_log_file
+
+init_log()
+install_excepthook()
 
 from win32_api import (
     IS_WINDOWS,
@@ -27,9 +32,20 @@ from win32_api import (
 # 必须在 QApplication 初始化前声明 Per-Monitor DPI v2
 enable_per_monitor_dpi()
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QTimer, Qt
-from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtCore import QAbstractNativeEventFilter, QRectF, QTimer, Qt
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QCursor,
+    QGuiApplication,
+    QIcon,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from config import I18N, load_config, save_config
 from overlay import OverlayController
@@ -40,19 +56,18 @@ GLOBAL_HOTKEY_ID = 1001
 
 
 class Win32NativeEventFilter(QAbstractNativeEventFilter):
-    """拦截隐藏消息窗收到的原生 WM_HOTKEY（一键开关）与异步只读 WM_INPUT（鼠标滚轮唤醒）。"""
+    """拦截原生 WM_HOTKEY（一键开关）与异步只读 WM_INPUT（鼠标滚轮唤醒 + 左键切页冷却）。"""
 
-    def __init__(self, should_track_scroll, on_hotkey, on_raw_scroll):
+    def __init__(self, should_track_scroll, on_hotkey, on_raw_scroll, on_left_click=None):
         super().__init__()
         self._should_track_scroll = should_track_scroll
         self._on_hotkey = on_hotkey
         self._on_raw_scroll = on_raw_scroll
-        self._left_down = False
-        self._last_drag_notify = 0.0
+        self._on_left_click = on_left_click
+        self._logged_first_input = False
 
     def reset_state(self):
-        self._left_down = False
-        self._last_drag_notify = 0.0
+        pass
 
     def nativeEventFilter(self, eventType, message):
         if not IS_WINDOWS:
@@ -60,66 +75,104 @@ class Win32NativeEventFilter(QAbstractNativeEventFilter):
         try:
             if bytes(eventType) != b"windows_generic_MSG":
                 return False, 0
-            msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+            msg = wintypes.MSG.from_address(int(message))
             if msg.message == WM_HOTKEY and int(msg.wParam) == GLOBAL_HOTKEY_ID:
+                log("WM_HOTKEY triggered -> toggle overlay")
                 self._on_hotkey()
                 return True, 0
 
             if msg.message == WM_INPUT:
+                if not self._logged_first_input:
+                    self._logged_first_input = True
+                    log(f"First WM_INPUT received (hWnd={int(msg.hWnd or 0)})")
                 if not self._should_track_scroll():
                     return False, 0
                 parsed = parse_raw_mouse_event(msg.lParam)
                 if parsed is not None:
                     wheel, flags = parsed
+                    # 鼠标左键点击（切文档 / 切标签 / 划词）：立刻静默冷却防切页屏闪，绝不误当作滚动
                     if flags & RI_MOUSE_LEFT_BUTTON_DOWN:
-                        self._left_down = True
-                    if flags & RI_MOUSE_LEFT_BUTTON_UP:
-                        self._left_down = False
-
-                    if wheel != 0:
+                        if self._on_left_click:
+                            self._on_left_click()
+                    elif wheel != 0:
                         self._on_raw_scroll(wheel)
-                    elif self._left_down:
-                        now = time.monotonic()
-                        if now - self._last_drag_notify >= 0.06:
-                            self._last_drag_notify = now
-                            self._on_raw_scroll(0)
-        except Exception:
-            pass
+        except Exception as e:
+            log(f"nativeEventFilter error: {e}", level="WARN")
         return False, 0
 
 
-def create_brand_icon(active=True):
-    """程序化绘制 64x64 品牌图标：开启为白底三色条，暂停为纯白圆角块内三道透明镂空。"""
-    S = 64
-    pm = QPixmap(S, S)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+def _find_bundled_ico():
+    """查找 PyInstaller 打包或开发目录下的原生多分辨率 AppIcon.ico。"""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(os.path.join(meipass, "AppIcon.ico"))
+        candidates.append(os.path.join(os.path.dirname(sys.executable), "AppIcon.ico"))
+    candidates.append(os.path.join(os.path.dirname(SRC_DIR), "assets", "AppIcon.ico"))
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _render_icon_pixmap(size, active=True):
+    """使用 ARGB32_Premultiplied QImage + OddEvenFill 精确绘制任意尺寸清晰图标（浅/深任务栏均不空白）。"""
+    img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    s = float(size)
+    m = max(1.0, s * 0.06)
+    r = s * 0.22
+    box = QRectF(m, m, s - 2.0 * m, s - 2.0 * m)
+
+    bars_norm = [
+        (0.18, 0.24, 0.48, "#D96B38"),
+        (0.18, 0.44, 0.64, "#E5AF37"),
+        (0.18, 0.64, 0.45, "#7E9A7A"),
+    ]
+    bh = max(2.0, s * 0.145)
 
     if active:
-        painter.setBrush(QColor(255, 255, 255, 255))
-        painter.setPen(QColor(24, 28, 40, 42))
-        painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
+        p.setBrush(QColor("#FFFFFF"))
+        # 清晰暖灰细描边，保证在 Windows 11 浅色任务栏上同样轮廓分明
+        p.setPen(QPen(QColor("#BDB6AC"), max(1.0, s * 0.045)))
+        p.drawRoundedRect(box, r, r)
 
-        bars = [
-            (11, 15, 31, QColor(217, 107, 56)),
-            (11, 28, 42, QColor(229, 175, 55)),
-            (11, 40, 29, QColor(126, 154, 122)),
-        ]
-        painter.setPen(Qt.PenStyle.NoPen)
-        for x, y, w, col in bars:
-            painter.setBrush(col)
-            painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        for nx, ny, nw, col in bars_norm:
+            p.setBrush(QColor(col))
+            p.drawRoundedRect(QRectF(s * nx, s * ny, s * nw, bh), bh / 2.0, bh / 2.0)
     else:
-        painter.setBrush(QColor(255, 255, 255, 245))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(4, 4, S - 8, S - 8, 13, 13)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
-        for x, y, w in [(11, 15, 31), (11, 28, 42), (11, 40, 29)]:
-            painter.drawRoundedRect(x, y, w, 9, 4.5, 4.5)
+        # 暂停态：用 OddEvenFill 在温润中暖灰块内镂空三条（彻底告别易导致空白的 CompositionMode_Clear）
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+        path.addRoundedRect(box, r, r)
+        for nx, ny, nw, _ in bars_norm:
+            path.addRoundedRect(QRectF(s * nx, s * ny, s * nw, bh), bh / 2.0, bh / 2.0)
+        p.setBrush(QColor("#78716A"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(path)
 
-    painter.end()
-    return QIcon(pm)
+    p.end()
+    return QPixmap.fromImage(img)
+
+
+def create_brand_icon(active=True):
+    """构造多分辨率 QIcon（16/24/32/48/64px），彻底解决 Windows 11 托盘与底部任务栏图标空白。"""
+    if active:
+        ico_path = _find_bundled_ico()
+        if ico_path:
+            ico = QIcon(ico_path)
+            if not ico.isNull():
+                return ico
+
+    icon = QIcon()
+    for sz in (16, 24, 32, 48, 64):
+        icon.addPixmap(_render_icon_pixmap(sz, active=active))
+    return icon
 
 
 class ADHDTintWindowsApp:
@@ -129,29 +182,41 @@ class ADHDTintWindowsApp:
         )
         self.qt_app = QApplication(sys.argv)
         self.qt_app.setQuitOnLastWindowClosed(False)
-        self.qt_app.setWindowIcon(create_brand_icon(True))
+
+        self._active_icon = create_brand_icon(True)
+        self._paused_icon = create_brand_icon(False)
+        self.qt_app.setWindowIcon(self._active_icon)
 
         self.cfg = load_config()
+        log(
+            f"Config loaded: mode={self.cfg['mode']} widthPct={self.cfg['widthPct']} "
+            f"posXPct={self.cfg['posXPct']} topPct={self.cfg['topMarginPct']} botPct={self.cfg['bottomMarginPct']} "
+            f"stripeHPct={self.cfg['stripeHeightPct']} winHPct={self.cfg['windowHeightPct']} "
+            f"frosted={self.cfg['windowFrosted']} sync={self.cfg['stripeScrollSync']}"
+        )
         self._last_mode = self.cfg.get("mode", "stripes")
         self._last_enabled = bool(self.cfg.get("enabled", True))
 
         self.overlay = OverlayController(self.cfg)
         self.vision_tracker = VisualScrollTracker()
-        self.panel = ControlPanel(self.cfg, self.on_config_changed)
+        self.panel = ControlPanel(self.cfg, self.on_config_changed, on_open_log=open_log_file)
+        self.panel.setWindowIcon(self._active_icon)
 
-        self._msg_win = QWidget()
-        self._msg_hwnd = int(self._msg_win.winId())
         self._hotkey_label = None
         self._native_filter = None
+        self._msg_hwnd = None
 
-        self._setup_native_events()
         self._position_panel_initial()
+        self.panel.show()
+        self.panel.raise_()
+
+        # 面板已映射后再将 Raw Input 与全局热键绑定到稳定常驻的 panel HWND（收起时仅 hide，永不销毁）
+        self._msg_hwnd = int(self.panel.winId())
+        self._setup_native_events()
         self._setup_tray()
         self._setup_timer()
 
         self.qt_app.aboutToQuit.connect(self._cleanup)
-        self.panel.show()
-        self.panel.raise_()
 
     def _setup_native_events(self):
         if not IS_WINDOWS:
@@ -160,6 +225,7 @@ class ADHDTintWindowsApp:
             should_track_scroll=self._should_track_scroll,
             on_hotkey=self._on_global_hotkey,
             on_raw_scroll=self._on_raw_scroll,
+            on_left_click=lambda: self.vision_tracker.reset(with_cooldown=True),
         )
         self.qt_app.installNativeEventFilter(self._native_filter)
         register_raw_mouse_input(self._msg_hwnd)
@@ -181,11 +247,17 @@ class ADHDTintWindowsApp:
         if not self._should_track_scroll():
             return
         pt = QCursor.pos()
-        if self.panel.isVisible() and self.panel.frameGeometry().contains(pt):
+        panel_rect = self.panel.frameGeometry() if self.panel.isVisible() else None
+        if panel_rect is not None and panel_rect.contains(pt):
             return
         if wheel_delta != 0 and not self.overlay.is_point_in_overlay(pt.x(), pt.y()):
             return
-        self.vision_tracker.notify_scroll(self.overlay, pt.x(), wheel_delta=wheel_delta)
+        self.vision_tracker.notify_scroll(
+            self.overlay,
+            pt.x(),
+            wheel_delta=wheel_delta,
+            panel_rect=panel_rect,
+        )
 
     def _t(self, key):
         lang = self.cfg.get("lang", "zh")
@@ -202,15 +274,19 @@ class ADHDTintWindowsApp:
         self.panel.move(max(avail.left() + 10, px), max(avail.top() + 10, py))
 
     def _setup_tray(self):
-        self.tray = QSystemTrayIcon(create_brand_icon(bool(self.cfg.get("enabled", True))), self.qt_app)
+        enabled = bool(self.cfg.get("enabled", True))
+        self._current_tray_icon = self._active_icon if enabled else self._paused_icon
+        self.tray = QSystemTrayIcon(self._current_tray_icon, self.qt_app)
         self.tray.activated.connect(self._on_tray_activated)
         self._rebuild_tray_menu()
         self.tray.show()
+        log(f"SystemTray initialized: available={QSystemTrayIcon.isSystemTrayAvailable()}")
 
     def _rebuild_tray_menu(self):
         enabled = bool(self.cfg.get("enabled", True))
         mode = self.cfg.get("mode", "stripes")
-        self.tray.setIcon(create_brand_icon(enabled))
+        self._current_tray_icon = self._active_icon if enabled else self._paused_icon
+        self.tray.setIcon(self._current_tray_icon)
         tip = self._t("app_name")
         if self._hotkey_label:
             tip = f"{tip} ({self._hotkey_label})"
@@ -248,6 +324,10 @@ class ADHDTintWindowsApp:
         act_panel = QAction(self._t("menu_show_panel"), menu)
         act_panel.triggered.connect(self._show_panel)
         menu.addAction(act_panel)
+
+        act_log = QAction(self._t("menu_open_log"), menu)
+        act_log.triggered.connect(open_log_file)
+        menu.addAction(act_log)
 
         menu.addSeparator()
 
@@ -288,6 +368,9 @@ class ADHDTintWindowsApp:
         cur_enabled = bool(self.cfg.get("enabled", True))
         state_switched = (cur_mode != self._last_mode) or (cur_enabled != self._last_enabled)
 
+        if state_switched:
+            log(f"State switched: enabled={cur_enabled}, mode={cur_mode}")
+
         if state_switched or not cur_enabled or cur_mode != "stripes" or not self.cfg.get("stripeScrollSync", True):
             self.vision_tracker.reset(with_cooldown=True)
             if self._native_filter is not None:
@@ -326,12 +409,13 @@ class ADHDTintWindowsApp:
         self.panel.activateWindow()
 
     def _cleanup(self):
+        log("ADHD-Tint exiting cleanly.")
         if self._native_filter is not None:
             try:
                 self.qt_app.removeNativeEventFilter(self._native_filter)
             except Exception:
                 pass
-        if IS_WINDOWS:
+        if IS_WINDOWS and self._msg_hwnd:
             unregister_global_hotkey(self._msg_hwnd, GLOBAL_HOTKEY_ID)
         self.vision_tracker.close()
 

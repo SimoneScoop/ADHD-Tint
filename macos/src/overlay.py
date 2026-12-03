@@ -5,7 +5,31 @@ import AppKit
 import Quartz
 import objc
 
-from config import get_active_colors, hex_to_rgba
+from config import STRIPE_DIVIDER_WIDTHS, get_active_colors, hex_to_rgba
+
+
+def compute_overlay_rect(screen_w, screen_h, cfg):
+    """按屏幕比例计算透卡内容区 (x, top_m, col_w, avail_h)。"""
+    w = float(screen_w)
+    h = float(screen_h)
+    top_m = h * (max(0.0, min(25.0, float(cfg.get("topMarginPct", 5)))) / 100.0)
+    bot_m = h * (max(0.0, min(25.0, float(cfg.get("bottomMarginPct", 5)))) / 100.0)
+    avail_h = max(40.0, h - top_m - bot_m)
+    col_w = w * (max(20.0, min(100.0, float(cfg.get("widthPct", 100)))) / 100.0)
+    x = (w - col_w) * (max(0.0, min(100.0, float(cfg.get("posXPct", 50)))) / 100.0)
+    return (x, top_m, col_w, avail_h)
+
+
+def compute_stripe_height(avail_h, cfg):
+    """按可用高度比例计算行高（4%~68%）：最大 68% 保证任何显示器仅显 1~2 块透卡。"""
+    pct = max(4.0, min(68.0, float(cfg.get("stripeHeightPct", 12))))
+    return max(24.0, float(avail_h) * (pct / 100.0))
+
+
+def compute_window_height(avail_h, cfg):
+    """按可用高度比例计算专注视窗高度（6%~45%）。"""
+    pct = max(6.0, min(45.0, float(cfg.get("windowHeightPct", 16))))
+    return max(44.0, min(float(avail_h), float(avail_h) * (pct / 100.0)))
 
 
 class OverlayCanvasView(AppKit.NSView):
@@ -36,18 +60,7 @@ class OverlayCanvasView(AppKit.NSView):
 
     @objc.python_method
     def _compute_content_rect(self, bounds):
-        w = bounds.size.width
-        h = bounds.size.height
-        top_m = max(0.0, float(self.cfg.get("topMargin", 56)))
-        avail_h = max(10.0, h - top_m)
-
-        if self.cfg.get("scope", "center") == "full":
-            return (0.0, top_m, w, avail_h)
-
-        col_w = min(w, max(320.0, float(self.cfg.get("width", 1000))))
-        offset_x = float(self.cfg.get("offsetX", 0))
-        x = (w - col_w) / 2.0 + offset_x
-        return (x, top_m, col_w, avail_h)
+        return compute_overlay_rect(bounds.size.width, bounds.size.height, self.cfg)
 
     def drawRect_(self, dirtyRect):
         if not self.cfg or not self.cfg.get("enabled", True):
@@ -73,20 +86,31 @@ class OverlayCanvasView(AppKit.NSView):
 
     @objc.python_method
     def _effective_alpha(self):
-        intensity = max(4.0, min(50.0, float(self.cfg.get("intensity", 16))))
-        scale = 0.72 if not self.cfg.get("darkMode", False) else 0.62
-        return min(0.45, (intensity / 100.0) * scale)
+        # 5%~100% 浓度映射到舒适且饱满的透卡光学区间（默认 40% 约 0.24，拉满 100% 约 0.64）
+        pct = max(5.0, min(100.0, float(self.cfg.get("intensity", 40))))
+        t = (pct - 5.0) / 95.0
+        max_a = 0.64 if not self.cfg.get("darkMode", False) else 0.54
+        return 0.05 + t * (max_a - 0.05)
 
     @objc.python_method
     def _draw_stripes(self, ctx, x, y, col_w, avail_h):
         colors = get_active_colors(self.cfg)
         alpha = self._effective_alpha()
-        stripe_h = max(24.0, float(self.cfg.get("stripeHeight", 110)))
+        stripe_h = compute_stripe_height(avail_h, self.cfg)
         period = stripe_h * len(colors)
 
-        manual_offset = float(self.cfg.get("stripeOffsetY", 0))
+        off_pct = max(0.0, min(100.0, float(self.cfg.get("stripeOffsetPct", 0))))
+        manual_offset = period * (off_pct / 100.0)
         scroll_offset = self.scroll_phase_y if self.cfg.get("stripeScrollSync", True) else 0.0
         total_offset = (manual_offset + scroll_offset) % period
+
+        # 透卡白色分割线（0=无，1=极细 ~ 5=加粗；色块底部透气留缝 + 轻柔白光，不遮挡文字）
+        div_level = max(0, min(5, int(self.cfg.get("stripeDivider", 1))))
+        raw_div = float(STRIPE_DIVIDER_WIDTHS[div_level])
+        div_w = min(raw_div, stripe_h * 0.35) if raw_div > 0.0 else 0.0
+        body_h = max(1.0, stripe_h - div_w)
+        dark = bool(self.cfg.get("darkMode", False))
+        div_alpha = 0.16 if dark else 0.42
 
         # 从 y - total_offset 开始铺满整个可视区域
         cur_y = y - total_offset
@@ -95,7 +119,10 @@ class OverlayCanvasView(AppKit.NSView):
         while cur_y < end_y:
             r, g, b, a = hex_to_rgba(colors[idx % len(colors)], alpha)
             Quartz.CGContextSetRGBFillColor(ctx, r, g, b, a)
-            Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, cur_y, col_w, stripe_h))
+            Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, cur_y, col_w, body_h))
+            if div_w > 0.0:
+                Quartz.CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, div_alpha)
+                Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, cur_y + body_h, col_w, div_w))
             cur_y += stripe_h
             idx += 1
 
@@ -122,7 +149,7 @@ class OverlayCanvasView(AppKit.NSView):
 
     @objc.python_method
     def _draw_window(self, ctx, x, y, col_w, avail_h):
-        win_h = max(48.0, float(self.cfg.get("windowHeight", 150)))
+        win_h = compute_window_height(avail_h, self.cfg)
         win_y = float(self.cfg.get("windowY", y + avail_h * 0.4))
         half_h = win_h / 2.0
         slot_top = max(y, min(y + avail_h - win_h, win_y - half_h))
@@ -131,35 +158,26 @@ class OverlayCanvasView(AppKit.NSView):
         frosted = bool(self.cfg.get("windowFrosted", True))
         clear_slot = bool(self.cfg.get("windowClearSlot", True))
         dark = bool(self.cfg.get("darkMode", False))
-        intensity = max(4.0, min(50.0, float(self.cfg.get("intensity", 16))))
+        pct = max(5.0, min(100.0, float(self.cfg.get("windowIntensity", 40))))
+        t = (pct - 5.0) / 95.0
 
         top_h = max(0.0, slot_top - y)
         bot_h = max(0.0, (y + avail_h) - slot_bottom)
 
         if not frosted:
-            # 经典暗色压暗模式
-            dim_alpha = min(0.72, 0.22 + (intensity / 100.0) * 0.90)
+            # 经典暗色压暗模式：5%~100% 平滑映射到 0.18 ~ 0.85
+            dim_alpha = 0.18 + t * 0.67
             Quartz.CGContextSetRGBFillColor(ctx, 0.05, 0.06, 0.09, dim_alpha)
             if top_h > 0:
                 Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, y, col_w, top_h))
             if bot_h > 0:
                 Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, slot_bottom, col_w, bot_h))
-        else:
-            # 柔光毛玻璃质感增强：叠一层极轻的冷灰雾面色调中和发白感
-            if dark:
-                tint = (0.04, 0.05, 0.08, min(0.32, 0.10 + (intensity / 100.0) * 0.38))
-            else:
-                tint = (0.08, 0.11, 0.17, min(0.14, 0.03 + (intensity / 100.0) * 0.20))
-            Quartz.CGContextSetRGBFillColor(ctx, *tint)
-            if top_h > 0:
-                Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, y, col_w, top_h))
-            if bot_h > 0:
-                Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, slot_bottom, col_w, bot_h))
+        # 毛玻璃模式不再叠实色底膜，完全交由单层通透 NSVisualEffectView 展现真磨砂质感
 
         # 若关闭“视窗纯透明”，则给中间阅读槽加轻微柔和底色
         if not clear_slot:
             colors = get_active_colors(self.cfg)
-            slot_alpha = min(0.22, (intensity / 100.0) * 0.42)
+            slot_alpha = 0.04 + t * 0.24
             r, g, b, a = hex_to_rgba(colors[0], slot_alpha)
             Quartz.CGContextSetRGBFillColor(ctx, r, g, b, a)
             Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(x, slot_top, col_w, win_h))
@@ -199,46 +217,51 @@ class OverlayController:
         self.scroll_phase_y = 0.0
         self._is_visible = False
 
-        self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            self.screen_frame,
-            AppKit.NSWindowStyleMaskBorderless,
-            AppKit.NSBackingStoreBuffered,
-            False,
-        )
-        self.window.setOpaque_(False)
-        self.window.setBackgroundColor_(AppKit.NSColor.clearColor())
-        self.window.setHasShadow_(False)
-        self.window.setIgnoresMouseEvents_(True)
-        # 浮于普通应用之上，但远低于控制面板（NSPopUpMenuWindowLevel = 101）
-        self.window.setLevel_(AppKit.NSFloatingWindowLevel)
-        self.window.setCollectionBehavior_(
-            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-            | AppKit.NSWindowCollectionBehaviorStationary
-            | AppKit.NSWindowCollectionBehaviorIgnoresCycle
-        )
+        self.window = self._create_overlay_window()
 
         bounds = AppKit.NSMakeRect(0, 0, self.screen_frame.size.width, self.screen_frame.size.height)
         self.root_view = AppKit.NSView.alloc().initWithFrame_(bounds)
+        self.root_view.setWantsLayer_(True)
         self.window.setContentView_(self.root_view)
 
-        # 原生毛玻璃上下遮罩
+        # 单层通透原生毛玻璃上下遮罩（不叠双层、不发白发黑，高浓度依然保留底层文档轮廓）
         self.top_blur = self._make_blur_view()
         self.bottom_blur = self._make_blur_view()
         self.root_view.addSubview_(self.top_blur)
         self.root_view.addSubview_(self.bottom_blur)
 
-        # 矢量透卡绘制层（位于毛玻璃上方，叠加柔雾色调与立体渐变边框）
+        # 矢量透卡绘制层（位于毛玻璃上方，GPU CoreAnimation 图层合成防高速滚动撕裂闪烁）
         self.canvas = OverlayCanvasView.alloc().initWithFrame_(bounds)
+        self.canvas.setWantsLayer_(True)
         self.root_view.addSubview_(self.canvas)
 
         self.refresh()
+
+    def _create_overlay_window(self):
+        win = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            self.screen_frame,
+            AppKit.NSWindowStyleMaskBorderless,
+            AppKit.NSBackingStoreBuffered,
+            False,
+        )
+        win.setOpaque_(False)
+        win.setBackgroundColor_(AppKit.NSColor.clearColor())
+        win.setHasShadow_(False)
+        win.setIgnoresMouseEvents_(True)
+        win.setLevel_(AppKit.NSFloatingWindowLevel)
+        win.setCollectionBehavior_(
+            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+            | AppKit.NSWindowCollectionBehaviorStationary
+            | AppKit.NSWindowCollectionBehaviorIgnoresCycle
+        )
+        return win
 
     def _make_blur_view(self):
         v = AppKit.NSVisualEffectView.alloc().initWithFrame_(AppKit.NSZeroRect)
         v.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
         v.setState_(AppKit.NSVisualEffectStateActive)
-        v.setMaterial_(AppKit.NSVisualEffectMaterialPopover)
+        v.setMaterial_(AppKit.NSVisualEffectMaterialMenu)
         v.setHidden_(True)
         return v
 
@@ -285,30 +308,25 @@ class OverlayController:
 
         w = self.screen_frame.size.width
         h = self.screen_frame.size.height
-        top_m = max(0.0, float(self.cfg.get("topMargin", 56)))
-        avail_h = max(10.0, h - top_m)
+        x, top_m, col_w, avail_h = compute_overlay_rect(w, h, self.cfg)
+        bot_m = max(0.0, h - (top_m + avail_h))
 
-        if self.cfg.get("scope", "center") == "full":
-            x, col_w = 0.0, w
-        else:
-            col_w = min(w, max(320.0, float(self.cfg.get("width", 1000))))
-            x = (w - col_w) / 2.0 + float(self.cfg.get("offsetX", 0))
-
-        win_h = max(48.0, float(self.cfg.get("windowHeight", 150)))
+        win_h = compute_window_height(avail_h, self.cfg)
         win_y = float(self.cfg.get("windowY", top_m + avail_h * 0.4))
         slot_top = max(top_m, min(top_m + avail_h - win_h, win_y - win_h / 2.0))
         slot_bottom = slot_top + win_h
 
         top_mask_h = max(0.0, slot_top - top_m)
         top_mask_cocoa_y = h - slot_top
-        bottom_mask_h = max(0.0, h - slot_bottom)
-        bottom_mask_cocoa_y = 0.0
+        bottom_mask_h = max(0.0, (top_m + avail_h) - slot_bottom)
+        bottom_mask_cocoa_y = bot_m
 
         dark = bool(self.cfg.get("darkMode", False))
+        # 浅色用 Menu（透亮轻盈磨砂），深色用 HUDWindow（通透烟熏玻璃），拒绝 FullScreenUI/Sheet 死白死黑
         material = (
             AppKit.NSVisualEffectMaterialHUDWindow
             if dark
-            else AppKit.NSVisualEffectMaterialPopover
+            else AppKit.NSVisualEffectMaterialMenu
         )
         appearance_name = (
             AppKit.NSAppearanceNameVibrantDark
@@ -317,13 +335,17 @@ class OverlayController:
         )
         appearance = AppKit.NSAppearance.appearanceNamed_(appearance_name)
 
-        intensity = max(4.0, min(50.0, float(self.cfg.get("intensity", 16))))
-        # 克制的通透毛玻璃强度，不再死白发灰
-        blur_alpha = min(0.88, 0.46 + (intensity / 100.0) * 0.85)
+        pct = max(5.0, min(100.0, float(self.cfg.get("windowIntensity", 40))))
+        t = (pct - 5.0) / 95.0
+        # 5%~100% 映射到 0.34~0.84（浅色）/ 0.30~0.78（深色）：全程通透可见轮廓，拉满也绝不死白死黑
+        blur_alpha = (0.30 + t * 0.48) if dark else (0.34 + t * 0.50)
+
+        top_rect = AppKit.NSMakeRect(x, top_mask_cocoa_y, col_w, top_mask_h)
+        bot_rect = AppKit.NSMakeRect(x, bottom_mask_cocoa_y, col_w, bottom_mask_h)
 
         for view, rect, visible in [
-            (self.top_blur, AppKit.NSMakeRect(x, top_mask_cocoa_y, col_w, top_mask_h), top_mask_h > 1.0),
-            (self.bottom_blur, AppKit.NSMakeRect(x, bottom_mask_cocoa_y, col_w, bottom_mask_h), bottom_mask_h > 1.0),
+            (self.top_blur, top_rect, top_mask_h > 1.0),
+            (self.bottom_blur, bot_rect, bottom_mask_h > 1.0),
         ]:
             view.setMaterial_(material)
             if appearance:
@@ -337,17 +359,8 @@ class OverlayController:
         sf = self.screen_frame
         px = screen_pt.x - sf.origin.x
         py_flipped = sf.size.height - (screen_pt.y - sf.origin.y)
-
-        top_m = max(0.0, float(self.cfg.get("topMargin", 56)))
-        if py_flipped < top_m or py_flipped > sf.size.height:
-            return False
-
-        if self.cfg.get("scope", "center") == "full":
-            return 0.0 <= px <= sf.size.width
-
-        col_w = min(sf.size.width, max(320.0, float(self.cfg.get("width", 1000))))
-        x = (sf.size.width - col_w) / 2.0 + float(self.cfg.get("offsetX", 0))
-        return x <= px <= x + col_w
+        ox, oy, ow, oh = compute_overlay_rect(sf.size.width, sf.size.height, self.cfg)
+        return (ox <= px <= ox + ow) and (oy <= py_flipped <= oy + oh)
 
     def reset_scroll_phase(self):
         self.scroll_phase_y = 0.0

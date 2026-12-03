@@ -1,20 +1,35 @@
 # -*- coding: utf-8 -*-
-"""Windows Win32 底层能力封装（纯 ctypes，严格 64 位安全签名，零全局鼠标钩子）。
+"""Windows Win32 底层能力封装（纯 ctypes，严格 64 位安全签名，零全局鼠标钩子，零 SetWindowRgn 破坏毛玻璃）。
 
 核心能力：
 - Per-Monitor DPI v2 感知声明
 - 全屏鼠标穿透（WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE）
-- 截屏排己（WDA_EXCLUDEFROMCAPTURE）
-- 极速纯平移（SWP_NOSIZE）+ 矩形区域裁切（SetWindowRgn），让固定高度毛玻璃精准遵守顶/底留白且零滞后
-- 原生异步 Raw Input（RIDEV_INPUTSINK，只读旁路通知，绝不阻塞或卡死系统鼠标）
-- 原生全局快捷键（RegisterHotKey / UnregisterHotKey，一键开关透卡）
+- 真正 Windows 11 Acrylic 实时毛玻璃（ACCENT_ENABLE_ACRYLICBLURBEHIND=4，禁用 SetWindowRgn 防止退化纯色）
+- 原子批量定位（BeginDeferWindowPos + DeferWindowPos + SWP_NOCOPYBITS | SWP_NOREDRAW），消除毛玻璃滞后并严守顶/底留白
+- 原生异步 Raw Input（RIDEV_INPUTSINK，只读旁路通知，绝不阻塞鼠标）
+- 原生全局快捷键（RegisterHotKey / UnregisterHotKey，默认 Alt+T）
 """
 
 import ctypes
 from ctypes import wintypes
 import sys
 
+from debug_log import log
+
 IS_WINDOWS = sys.platform == "win32"
+
+
+def get_windows_build():
+    """返回 Windows Build 号（Win10 22H2=19045，Win11>=22000），非 Windows 返回 0。"""
+    if not IS_WINDOWS:
+        return 0
+    try:
+        return int(sys.getwindowsversion().build)
+    except Exception:
+        return 0
+
+
+IS_WIN11 = get_windows_build() >= 22000
 
 # 窗口样式与位置常量
 GWL_EXSTYLE = -20
@@ -25,14 +40,16 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 
 SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
+SWP_NOREDRAW = 0x0008
 SWP_NOACTIVATE = 0x0010
-
-WDA_EXCLUDEFROMCAPTURE = 0x00000011
+SWP_NOCOPYBITS = 0x0100
 
 WCA_ACCENT_POLICY = 19
 ACCENT_DISABLED = 0
 ACCENT_ENABLE_BLURBEHIND = 3
+ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
 
 # Windows 消息常量
 WM_INPUT = 0x00FF
@@ -124,9 +141,8 @@ class RAWINPUT_MOUSE(ctypes.Structure):
 
 def _setup_win32():
     if not IS_WINDOWS:
-        return None, None
+        return None
     user32 = ctypes.WinDLL("user32", use_last_error=True)
-    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
     user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = wintypes.LONG
@@ -145,11 +161,23 @@ def _setup_win32():
     ]
     user32.SetWindowPos.restype = wintypes.BOOL
 
-    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
-    user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    user32.BeginDeferWindowPos.argtypes = [ctypes.c_int]
+    user32.BeginDeferWindowPos.restype = ctypes.c_void_p
 
-    user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
-    user32.SetWindowRgn.restype = ctypes.c_int
+    user32.DeferWindowPos.argtypes = [
+        ctypes.c_void_p,
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    user32.DeferWindowPos.restype = ctypes.c_void_p
+
+    user32.EndDeferWindowPos.argtypes = [ctypes.c_void_p]
+    user32.EndDeferWindowPos.restype = wintypes.BOOL
 
     user32.RegisterRawInputDevices.argtypes = [
         ctypes.POINTER(RAWINPUTDEVICE),
@@ -184,16 +212,10 @@ def _setup_win32():
         user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
 
-    gdi32.CreateRectRgn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
-    gdi32.CreateRectRgn.restype = wintypes.HRGN
-
-    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-    gdi32.DeleteObject.restype = wintypes.BOOL
-
-    return user32, gdi32
+    return user32
 
 
-_USER32, _GDI32 = _setup_win32()
+_USER32 = _setup_win32()
 
 
 def enable_per_monitor_dpi():
@@ -201,91 +223,98 @@ def enable_per_monitor_dpi():
         return
     try:
         if hasattr(_USER32, "SetProcessDpiAwarenessContext"):
-            _USER32.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+            ok = bool(_USER32.SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            log(f"DPI PerMonitorV2: ok={ok}")
             return
-    except Exception:
-        pass
+    except Exception as e:
+        log(f"DPI PerMonitorV2 exception: {e}", level="WARN")
     try:
         shcore = ctypes.WinDLL("shcore", use_last_error=True)
         shcore.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
         shcore.SetProcessDpiAwareness.restype = ctypes.c_long
-        shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+        hr = shcore.SetProcessDpiAwareness(2)
+        log(f"DPI shcore fallback hr={hr}")
+    except Exception as e:
+        log(f"DPI shcore fallback exception: {e}", level="WARN")
 
 
 def make_window_click_through(hwnd):
     if not IS_WINDOWS or _USER32 is None or not hwnd:
-        return
+        return False
     try:
         h = wintypes.HWND(int(hwnd))
         ex_style = _USER32.GetWindowLongW(h, GWL_EXSTYLE)
-        ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-        _USER32.SetWindowLongW(h, GWL_EXSTYLE, ex_style)
-    except Exception:
-        pass
+        new_style = ex_style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        if new_style != ex_style:
+            _USER32.SetWindowLongW(h, GWL_EXSTYLE, new_style)
+        return True
+    except Exception as e:
+        log(f"make_window_click_through error: {e}", level="WARN")
+        return False
 
 
-def exclude_window_from_capture(hwnd):
-    if not IS_WINDOWS or _USER32 is None or not hwnd:
+def defer_window_rects(rects):
+    """原子批量定位并缩放窗口 [(hwnd, x, y, w, h), ...]，同步提交消除毛玻璃分离漂移。"""
+    if not IS_WINDOWS or _USER32 is None or not rects:
         return False
     try:
-        return bool(_USER32.SetWindowDisplayAffinity(wintypes.HWND(int(hwnd)), WDA_EXCLUDEFROMCAPTURE))
-    except Exception:
-        return False
-
-
-def move_window_fast(hwnd, phys_x, phys_y):
-    """仅平移窗口位置（SWP_NOSIZE），避免触发 DWM 毛玻璃表面重建。"""
-    if not IS_WINDOWS or _USER32 is None or not hwnd:
-        return False
-    try:
-        return bool(
-            _USER32.SetWindowPos(
+        flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS
+        hdwp = _USER32.BeginDeferWindowPos(len(rects))
+        if not hdwp:
+            for hwnd, x, y, w, h in rects:
+                _USER32.SetWindowPos(
+                    wintypes.HWND(int(hwnd)), wintypes.HWND(0),
+                    int(x), int(y), max(1, int(w)), max(1, int(h)), flags
+                )
+            return True
+        for hwnd, x, y, w, h in rects:
+            hdwp = _USER32.DeferWindowPos(
+                hdwp,
                 wintypes.HWND(int(hwnd)),
                 wintypes.HWND(0),
-                int(phys_x),
-                int(phys_y),
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                int(x),
+                int(y),
+                max(1, int(w)),
+                max(1, int(h)),
+                flags,
             )
-        )
-    except Exception:
+            if not hdwp:
+                return False
+        return bool(_USER32.EndDeferWindowPos(hdwp))
+    except Exception as e:
+        log(f"defer_window_rects error: {e}", level="WARN")
         return False
 
 
-def clip_window_rect(hwnd, left, top, right, bottom):
-    """用 Win32 矩形 Region 极速裁切固定尺寸毛玻璃窗的可见区，精确保留顶部与底部留白。"""
-    if not IS_WINDOWS or _USER32 is None or _GDI32 is None or not hwnd:
-        return False
-    try:
-        hrgn = _GDI32.CreateRectRgn(int(left), int(top), int(right), int(bottom))
-        if not hrgn:
-            return False
-        # SetWindowRgn 成功后系统接管 hrgn 所有权，失败时需手动释放防泄漏；bRedraw=True 确保拖动留白滑条即时刷新
-        ok = _USER32.SetWindowRgn(wintypes.HWND(int(hwnd)), hrgn, True)
-        if not ok:
-            _GDI32.DeleteObject(hrgn)
-        return bool(ok)
-    except Exception:
-        return False
+def set_acrylic_blur(hwnd, enable=True, dark=False, alpha=88):
+    """按系统版本智能启用零漂移真毛玻璃（Win10 用 BLURBEHIND=3 彻底告别拖拽漂移；Win11 用 ACRYLICBLURBEHIND=4）。
 
-
-def set_acrylic_blur(hwnd, enable=True, dark=False, alpha=140):
-    """启用或关闭轻量级高速 DWM 实时毛玻璃（ACCENT_ENABLE_BLURBEHIND）。"""
+    说明：
+    - Windows 10 (Build < 22000, 如 19045) 上 ACCENT_ENABLE_ACRYLICBLURBEHIND(4) 存在系统级
+      Move/Resize 同步阻塞 Bug，鼠标移动时会导致毛玻璃严重上下漂移浮动；切换为 ACCENT_ENABLE_BLURBEHIND(3)
+      即可获得 GPU 60fps 零滞后实时高斯磨砂，再由窗口自身叠柔和雾色精准控制浓淡。
+    - Windows 11 (Build >= 22000) 使用 ACCENT_ENABLE_ACRYLICBLURBEHIND(4) + 低透明雾色。
+    - 绝不配合 SetWindowRgn，确保 Win10/Win11 均呈现真实毛玻璃虚化而非纯色覆盖。
+    """
     if not IS_WINDOWS or _USER32 is None or not hwnd:
-        return
+        return False
     if not hasattr(_USER32, "SetWindowCompositionAttribute"):
-        return
+        log("SetWindowCompositionAttribute unavailable", level="WARN")
+        return False
     try:
         policy = ACCENT_POLICY()
         if enable:
-            a = max(20, min(210, int(alpha)))
-            r, g, b = (18, 22, 30) if dark else (240, 243, 248)
-            policy.AccentState = ACCENT_ENABLE_BLURBEHIND
-            policy.AccentFlags = 0
-            policy.GradientColor = (a << 24) | (b << 16) | (g << 8) | r
+            if IS_WIN11:
+                a = max(16, min(125, int(alpha)))
+                r, g, b = (20, 22, 28) if dark else (244, 242, 238)
+                policy.AccentState = ACCENT_ENABLE_ACRYLICBLURBEHIND
+                policy.AccentFlags = 2
+                policy.GradientColor = (a << 24) | (b << 16) | (g << 8) | r
+            else:
+                # Windows 10: GPU 零延迟实时 BLURBEHIND（雾面色调与浓淡由窗口 paintEvent 零延迟绘制）
+                policy.AccentState = ACCENT_ENABLE_BLURBEHIND
+                policy.AccentFlags = 0
+                policy.GradientColor = 0
         else:
             policy.AccentState = ACCENT_DISABLED
             policy.AccentFlags = 0
@@ -295,9 +324,15 @@ def set_acrylic_blur(hwnd, enable=True, dark=False, alpha=140):
         data.Attribute = WCA_ACCENT_POLICY
         data.Data = ctypes.pointer(policy)
         data.SizeOfData = ctypes.sizeof(policy)
-        _USER32.SetWindowCompositionAttribute(wintypes.HWND(int(hwnd)), ctypes.byref(data))
-    except Exception:
-        pass
+        ok = bool(_USER32.SetWindowCompositionAttribute(wintypes.HWND(int(hwnd)), ctypes.byref(data)))
+        log(
+            f"set_blur(win11={IS_WIN11}) hwnd={int(hwnd)} state={policy.AccentState} "
+            f"enable={enable} dark={dark} alpha={alpha if enable else 0} grad=0x{policy.GradientColor:08X} ok={ok}"
+        )
+        return ok
+    except Exception as e:
+        log(f"set_acrylic_blur error: {e}", level="ERROR")
+        return False
 
 
 def register_raw_mouse_input(hwnd):
@@ -310,10 +345,12 @@ def register_raw_mouse_input(hwnd):
         rid.usUsage = 0x02      # Mouse
         rid.dwFlags = RIDEV_INPUTSINK
         rid.hwndTarget = wintypes.HWND(int(hwnd))
-        return bool(
-            _USER32.RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(RAWINPUTDEVICE))
-        )
-    except Exception:
+        ok = bool(_USER32.RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(RAWINPUTDEVICE)))
+        err = ctypes.get_last_error() if not ok else 0
+        log(f"register_raw_mouse_input hwnd={int(hwnd)} ok={ok} last_err={err}")
+        return ok
+    except Exception as e:
+        log(f"register_raw_mouse_input error: {e}", level="ERROR")
         return False
 
 
@@ -343,10 +380,7 @@ def parse_raw_mouse_event(lparam):
 
 
 def register_global_toggle_hotkey(hwnd, hotkey_id=1001):
-    """注册全局一键开/关透卡快捷键，依次尝试 Alt+T / Ctrl+Alt+T / Alt+Shift+T（避开显卡 Alt+R 冲突）。
-
-    返回注册成功的快捷键展示文案（如 'Alt+T'），全部被占则返回 None。
-    """
+    """注册全局一键开/关透卡快捷键，依次尝试 Alt+T / Ctrl+Alt+T / Alt+Shift+T。"""
     if not IS_WINDOWS or _USER32 is None or not hwnd:
         return None
     candidates = [
@@ -358,9 +392,11 @@ def register_global_toggle_hotkey(hwnd, hotkey_id=1001):
     for mods, vk, label in candidates:
         try:
             if _USER32.RegisterHotKey(h, int(hotkey_id), mods, vk):
+                log(f"register_global_toggle_hotkey hwnd={int(hwnd)} ok={label}")
                 return label
         except Exception:
             pass
+    log(f"register_global_toggle_hotkey hwnd={int(hwnd)} all candidates failed", level="WARN")
     return None
 
 

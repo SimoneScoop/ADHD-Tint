@@ -74,6 +74,7 @@ class ADHDTintAppDelegate(AppKit.NSObject):
         self.panel_ctrl = ControlPanelController.alloc().initWithConfig_onChange_onResetScroll_(
             self.cfg, self.on_config_changed, self._reset_scroll_tracking
         )
+        self.panel_ctrl.on_pill_menu = self._popup_pill_menu
 
         self._setup_status_bar()
         self._start_frame_timer()
@@ -86,13 +87,21 @@ class ADHDTintAppDelegate(AppKit.NSObject):
             AppKit.NSApplicationDidChangeScreenParametersNotification,
             None,
         )
+        wnc = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+        wnc.addObserver_selector_name_object_(
+            self,
+            "onAppActivated:",
+            AppKit.NSWorkspaceDidActivateApplicationNotification,
+            None,
+        )
 
         self.panel_ctrl.show_panel()
 
     def applicationWillTerminate_(self, notification):
-        mon = getattr(self, "global_activity_monitor", None)
-        if mon is not None:
-            AppKit.NSEvent.removeMonitor_(mon)
+        for attr in ("global_activity_monitor", "global_key_monitor", "local_key_monitor"):
+            mon = getattr(self, attr, None)
+            if mon is not None:
+                AppKit.NSEvent.removeMonitor_(mon)
 
     @objc.python_method
     def _reset_scroll_tracking(self):
@@ -106,21 +115,21 @@ class ADHDTintAppDelegate(AppKit.NSObject):
 
     @objc.python_method
     def _setup_status_bar(self):
+        # 使用最紧凑方形宽度 + autosaveName（记住 ⌘ 拖放位置，显著减少被刘海屏/多菜单应用挤掉的概率）
         self.status_item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(
-            AppKit.NSVariableStatusItemLength
+            AppKit.NSSquareStatusItemLength
         )
+        try:
+            self.status_item.setAutosaveName_("io.simonescoop.adhdtint.statusitem")
+            self.status_item.setVisible_(True)
+        except Exception:
+            pass
         self._rebuild_menu()
 
     @objc.python_method
-    def _rebuild_menu(self):
+    def _build_menu_object(self):
         enabled = bool(self.cfg.get("enabled", True))
         mode = self.cfg.get("mode", "stripes")
-
-        btn = self.status_item.button()
-        if btn:
-            btn.setImage_(create_status_bar_icon(active=enabled))
-            btn.setToolTip_(self._t("app_name"))
-
         menu = AppKit.NSMenu.alloc().init()
 
         toggle_title = self._t("toggle_off") if enabled else self._t("toggle_on")
@@ -159,14 +168,39 @@ class ADHDTintAppDelegate(AppKit.NSObject):
         item_panel.setTarget_(self)
         menu.addItem_(item_panel)
 
+        pill_vis = self.panel_ctrl.is_pill_visible()
+        pill_title = self._t("menu_hide_pill") if pill_vis else self._t("menu_show_pill")
+        item_pill = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            pill_title, "menuTogglePill:", ""
+        )
+        item_pill.setTarget_(self)
+        menu.addItem_(item_pill)
+
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
 
         item_quit = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             self._t("menu_quit"), "terminate:", "q"
         )
         menu.addItem_(item_quit)
+        return menu
 
-        self.status_item.setMenu_(menu)
+    @objc.python_method
+    def _rebuild_menu(self):
+        enabled = bool(self.cfg.get("enabled", True))
+        try:
+            self.status_item.setVisible_(True)
+        except Exception:
+            pass
+        btn = self.status_item.button()
+        if btn:
+            btn.setImage_(create_status_bar_icon(active=enabled))
+            btn.setToolTip_(self._t("app_name"))
+        self.status_item.setMenu_(self._build_menu_object())
+
+    @objc.python_method
+    def _popup_pill_menu(self, view, event):
+        menu = self._build_menu_object()
+        AppKit.NSMenu.popUpContextMenu_withEvent_forView_(menu, event, view)
 
     @objc.python_method
     def _start_frame_timer(self):
@@ -190,22 +224,63 @@ class ADHDTintAppDelegate(AppKit.NSObject):
             pt = AppKit.NSEvent.mouseLocation()
             if self.panel_ctrl.contains_screen_point(pt):
                 return
-            # 拖动右侧滚动条时鼠标可能在正文最右边缘外侧，因此拖动事件放宽 X 判定
-            if event.type() == AppKit.NSEventTypeScrollWheel:
-                if not self.overlay.is_point_in_overlay(pt):
-                    return
+            # 鼠标左键点击（切标签页 / 切文档 / 划词）：立刻静默冷却防切页闪跳
+            if event.type() == AppKit.NSEventTypeLeftMouseDown:
+                self.vision_tracker.reset(with_cooldown=True)
+                return
 
-            self.vision_tracker.notify_activity(self.overlay, pt)
+            if event.type() != AppKit.NSEventTypeScrollWheel:
+                return
+            if not self.overlay.is_point_in_overlay(pt):
+                return
+            try:
+                scroll_dy = float(event.scrollingDeltaY())
+                if abs(scroll_dy) < 0.01:
+                    scroll_dy = float(event.deltaY()) * 10.0
+            except Exception:
+                scroll_dy = 0.0
+            if abs(scroll_dy) < 0.01:
+                return
+
+            self.vision_tracker.notify_activity(self.overlay, pt, scroll_delta_y=scroll_dy)
         except Exception:
             pass
 
     @objc.python_method
+    def _handle_hotkey_event(self, event):
+        try:
+            mods = int(event.modifierFlags()) & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
+            opt_only = AppKit.NSEventModifierFlagOption
+            if mods != opt_only:
+                return False
+            kc = int(event.keyCode())
+            if kc == 17:  # ⌥+T 一键开关透卡
+                self.menuToggleOverlay_(None)
+                return True
+            if kc == 35:  # ⌥+P 一键显示/收起面板
+                self.panel_ctrl.toggle_panel()
+                self._rebuild_menu()
+                return True
+        except Exception:
+            pass
+        return False
+
+    @objc.python_method
     def _start_activity_monitors(self):
-        # 监听滚轮/触控板滚动 + 左键拖动滚动条，仅在滚动窗口期内唤醒视觉追踪（静止 0 耗电）
-        mask = AppKit.NSEventMaskScrollWheel | AppKit.NSEventMaskLeftMouseDragged
+        # 仅监听滚轮/触控板滚动 + 左键点击冷却（不再误把划词选字/切标签拖拽当成滚动）
+        mask = AppKit.NSEventMaskScrollWheel | AppKit.NSEventMaskLeftMouseDown
         self.global_activity_monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
             mask,
             self._handle_global_activity,
+        )
+        # 全局与本地快捷键监听（⌥+T 开关透卡、⌥+P 唤出/收起面板）
+        self.global_key_monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+            AppKit.NSEventMaskKeyDown,
+            lambda ev: self._handle_hotkey_event(ev),
+        )
+        self.local_key_monitor = AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+            AppKit.NSEventMaskKeyDown,
+            lambda ev: None if self._handle_hotkey_event(ev) else ev,
         )
 
     def onTick_(self, timer):
@@ -220,8 +295,17 @@ class ADHDTintAppDelegate(AppKit.NSObject):
                 self.overlay.set_scroll_phase(new_phase)
 
     def onScreenChanged_(self, notification):
-        self.vision_tracker.reset()
+        self.vision_tracker.reset(with_cooldown=True)
         self.overlay.refresh()
+        self.panel_ctrl.ensure_front()
+
+    def onAppActivated_(self, notification):
+        # 切换前台应用（含菜单项多的应用或全屏应用）时刷新菜单栏可见性并进入切文档冷却防闪
+        try:
+            self.status_item.setVisible_(True)
+        except Exception:
+            pass
+        self.vision_tracker.reset(with_cooldown=True)
         self.panel_ctrl.ensure_front()
 
     @objc.python_method
@@ -262,6 +346,14 @@ class ADHDTintAppDelegate(AppKit.NSObject):
     def menuShowPanel_(self, sender):
         self.vision_tracker.refresh_permission()
         self.panel_ctrl.show_panel()
+        self._rebuild_menu()
+
+    def menuTogglePill_(self, sender):
+        if self.panel_ctrl.is_pill_visible():
+            self.panel_ctrl.hide_pill(manual=True)
+        else:
+            self.panel_ctrl.show_pill()
+        self._rebuild_menu()
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, has_visible):
         self.vision_tracker.refresh_permission()

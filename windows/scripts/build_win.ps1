@@ -23,6 +23,7 @@ pyinstaller `
   --windowed `
   --name "ADHD-Tint" `
   --icon $IconPath `
+  --add-data "$IconPath;." `
   --version-file $VersionInfoPath `
   --paths (Join-Path $ProjectDir "src") `
   --distpath $DistDir `
