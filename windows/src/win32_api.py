@@ -201,6 +201,18 @@ def _setup_win32():
     user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.UnregisterHotKey.restype = wintypes.BOOL
 
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+
     if hasattr(user32, "SetWindowCompositionAttribute"):
         user32.SetWindowCompositionAttribute.argtypes = [
             wintypes.HWND,
@@ -216,6 +228,17 @@ def _setup_win32():
 
 
 _USER32 = _setup_win32()
+_DWMAPI = None
+if IS_WINDOWS:
+    try:
+        _DWMAPI = ctypes.WinDLL("dwmapi", use_last_error=True)
+        _DWMAPI.DwmFlush.argtypes = []
+        _DWMAPI.DwmFlush.restype = ctypes.c_long
+    except Exception:
+        _DWMAPI = None
+
+SW_HIDE = 0
+SW_SHOWNOACTIVATE = 4
 
 
 def enable_per_monitor_dpi():
@@ -407,3 +430,42 @@ def unregister_global_hotkey(hwnd, hotkey_id=1001):
         _USER32.UnregisterHotKey(wintypes.HWND(int(hwnd)), int(hotkey_id))
     except Exception:
         pass
+
+
+def get_foreground_window_sig():
+    """轻量获取当前前台窗口标识 (hwnd, title, rect)，用于在切换窗口/标签时自动刷新毛玻璃背景。"""
+    if not IS_WINDOWS or _USER32 is None:
+        return None
+    try:
+        hwnd = _USER32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        buf = ctypes.create_unicode_buffer(128)
+        _USER32.GetWindowTextW(hwnd, buf, 128)
+        rc = wintypes.RECT()
+        _USER32.GetWindowRect(hwnd, ctypes.byref(rc))
+        return (int(hwnd), buf.value, (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)))
+    except Exception:
+        return None
+
+
+def set_window_visible_noactivate(hwnd, visible):
+    """通过 Win32 ShowWindow(SW_HIDE / SW_SHOWNOACTIVATE) 无感切换可见性，不丢样式、不抢焦点。"""
+    if not IS_WINDOWS or _USER32 is None or not hwnd:
+        return False
+    try:
+        _USER32.ShowWindow(wintypes.HWND(int(hwnd)), SW_SHOWNOACTIVATE if visible else SW_HIDE)
+        return True
+    except Exception:
+        return False
+
+
+def dwm_flush():
+    """等待 Windows DWM 完成当前帧合成，确保隐藏后截屏 100% 采集纯净底层桌面，绝不二次叠糊。"""
+    if not IS_WINDOWS or _DWMAPI is None:
+        return False
+    try:
+        _DWMAPI.DwmFlush()
+        return True
+    except Exception:
+        return False

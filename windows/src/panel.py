@@ -222,7 +222,7 @@ QLineEdit:focus {
 
 
 class BrandMiniIcon(QWidget):
-    """顶栏 22x22 品牌三色小图标。"""
+    """顶栏 22x22 品牌三色小图标（与任务栏/托盘/EXE 图标完全同比例严格垂直居中）。"""
 
     def __init__(self):
         super().__init__()
@@ -231,19 +231,23 @@ class BrandMiniIcon(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        m = 0.8
+        box_s = 22.0 - 2.0 * m
         p.setBrush(QColor("#FFFFFF"))
-        p.setPen(QPen(QColor("#E3E5EC"), 1.0))
-        p.drawRoundedRect(QRectF(0.5, 0.5, 21.0, 21.0), 5.5, 5.5)
+        p.setPen(QPen(QColor("#C2BCB3"), 1.0))
+        p.drawRoundedRect(QRectF(m, m, box_s, box_s), box_s * 0.22, box_s * 0.22)
 
         p.setPen(Qt.PenStyle.NoPen)
+        bh = box_s * 0.145
+        br = bh / 2.0
         bars = [
-            (4.5, 5.0, 9.2, QColor("#D96B38")),
-            (4.5, 9.6, 12.2, QColor("#E5AF37")),
-            (4.5, 14.2, 8.6, QColor("#7E9A7A")),
+            (0.16, 0.2150, 0.50, QColor("#D96B38")),
+            (0.16, 0.4275, 0.68, QColor("#E5AF37")),
+            (0.16, 0.6400, 0.47, QColor("#7E9A7A")),
         ]
-        for x, y, w, col in bars:
+        for nx, ny, nw, col in bars:
             p.setBrush(col)
-            p.drawRoundedRect(QRectF(x, y, w, 2.7), 1.35, 1.35)
+            p.drawRoundedRect(QRectF(m + box_s * nx, m + box_s * ny, box_s * nw, bh), br, br)
 
 
 class CleanComboBox(QComboBox):
@@ -751,11 +755,12 @@ class RainbowHueBar(QWidget):
 class ControlPanel(QWidget):
     """永远置顶、C3 玻璃白轻盈感 + C4 紧凑顶栏的悬浮控制面板。"""
 
-    def __init__(self, cfg, on_change, on_open_log=None):
+    def __init__(self, cfg, on_change, on_open_log=None, on_panel_moved=None):
         super().__init__()
         self.cfg = cfg
         self.on_change = on_change
         self.on_open_log = on_open_log
+        self.on_panel_moved = on_panel_moved
         self.editing_chip_idx = None
         self.save_bar_open = False
         self.hotkey_label = None
@@ -776,6 +781,16 @@ class ControlPanel(QWidget):
     def closeEvent(self, event):
         event.ignore()
         self.hide()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if self.on_panel_moved and self.isVisible():
+            self.on_panel_moved(hidden=False)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.on_panel_moved:
+            self.on_panel_moved(hidden=True)
 
     def _t(self, key):
         lang = self.cfg.get("lang", "zh")
@@ -1077,7 +1092,7 @@ class ControlPanel(QWidget):
     def _rebuild_palette_combo(self):
         self.pal_combo.blockSignals(True)
         self.pal_combo.clear()
-        cur_key = self.cfg.get("paletteKey", "contrast")
+        cur_key = self.cfg.get("paletteKey", "calm")
         select_idx = 0
 
         custom_list = self.cfg.get("customPalettes", [])
@@ -1317,11 +1332,11 @@ class ControlPanel(QWidget):
         self.sync_ui()
 
     def _on_del_or_reset(self):
-        cur_key = str(self.cfg.get("paletteKey", "contrast"))
+        cur_key = str(self.cfg.get("paletteKey", "calm"))
         if cur_key.startswith("custom:"):
             delete_custom_palette(self.cfg, cur_key.split(":", 1)[1])
         else:
-            pal = BUILTIN_PALETTES.get(cur_key, BUILTIN_PALETTES["contrast"])
+            pal = BUILTIN_PALETTES.get(cur_key, BUILTIN_PALETTES["calm"])
             self.cfg["colors"] = list(pal["colors"])
             self.cfg["enabledFlags"] = list(pal["defaultEnabled"])
         self._emit()

@@ -87,7 +87,7 @@
 | :--- | :--- | :--- |
 | **Native Stack** | AppKit + Quartz + NumPy | PySide6 (Qt 6) + Win32 API + mss + NumPy |
 | **1:1 Visual Scroll Sync** | `CGWindowListCreateImage` + 2D 8-col fingerprint (one-time Screen Recording toggle for `python3`) | Async Raw Input + `mss` + 2D 8-col fingerprint (**out of the box, zero flicker**) |
-| **Frosted Focus Window** | Single-layer translucent `NSVisualEffectView` (60fps zero drift) | **Win10**: Zero-lag GPU `BLURBEHIND` + soft tint (eliminates Win10 Acrylic move lag)<br/>**Win11**: Dual native Acrylic blur windows |
+| **Frosted Focus Window** | Single-layer translucent `NSVisualEffectView` (60fps zero drift) | **Single-window Live Gaussian Blur** (Win10 & Win11 unified, 60fps zero drift, never turns solid white/black) |
 | **Quick Access** | Compact menu bar icon + draggable floating mini pill + `⌥+T` / `⌥+P` | System tray icon + `Alt+T` global hotkey + Debug Log |
 | **Distribution** | `ADHD-Tint.app` (requires Python 3 deps) | Portable folder `ADHD-Tint-Windows-v1.0.0.zip` (fast startup `ADHD-Tint.exe`, no Python needed) |
 | **Config Path** | `~/Library/Application Support/ADHD-Tint/config.json` | `%APPDATA%\ADHD-Tint\config.json` |

@@ -87,7 +87,7 @@
 | :--- | :--- | :--- |
 | **底层技术** | 原生 AppKit + Quartz + NumPy | PySide6 (Qt 6) + Win32 API + mss + NumPy |
 | **1:1 画面视觉同步** | `CGWindowListCreateImage` + 2D 8 列空间指纹（需在录屏列表授权一次 `python3`） | 异步 Raw Input + `mss` + 2D 8 列空间指纹（**免授权，0 屏闪，开箱即用**） |
-| **专注视窗毛玻璃** | 单层通透原生 `NSVisualEffectView`（60fps 零漂移） | **Win10**：GPU 零延迟 `BLURBEHIND` + 柔和雾色（彻底告别 Win10 移动漂移）<br/>**Win11**：原生双窗 Acrylic 磨砂 |
+| **专注视窗毛玻璃** | 单层通透原生 `NSVisualEffectView`（60fps 零漂移） | **单窗实时高斯毛玻璃引擎**（Win10 / Win11 通杀，60fps 零漂移，永不变纯白/纯黑） |
 | **快捷入口** | 紧凑菜单栏图标 + 收起变可拖拽悬浮微标 + `⌥+T` / `⌥+P` | 系统托盘图标 + `Alt+T` 全局热键 + 一键开发日志 |
 | **分发形态** | `ADHD-Tint.app`（轻量，依赖本机 Python 3） | 绿色免安装目录包 `ADHD-Tint-Windows-v1.0.0.zip`（解压秒开 `ADHD-Tint.exe`，免装 Python） |
 | **配置保存路径** | `~/Library/Application Support/ADHD-Tint/config.json` | `%APPDATA%\ADHD-Tint\config.json` |

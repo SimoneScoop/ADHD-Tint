@@ -1,52 +1,54 @@
 # -*- coding: utf-8 -*-
-"""使用 PySide6 矢量绘制并生成标准多分辨率白底三色条 Windows AppIcon.ico（16~256px）。"""
+"""使用 PySide6 矢量绘制并生成标准多分辨率白底三色条 Windows AppIcon.ico（16~256px）。
+
+几何比例与 windows/src/app.py 中的 _render_icon_pixmap 保持 100% 像素级一致：
+- 饱满占满任务栏标准尺寸（边距 3.5%，与系统其它任务栏图标等大）
+- 三道圆角横条上下严格对称居中（上下留白均为 21.5%，间距完全相等，橘色绝不偏上）
+"""
 
 import os
 import struct
 import sys
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen
 
 
 def render_png_bytes(size):
     S = int(size)
-    img = QImage(S, S, QImage.Format.Format_ARGB32)
-    img.fill(Qt.GlobalColor.transparent)
+    img = QImage(S, S, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(0)
 
-    painter = QPainter(img)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    pad = S * 0.08
-    rect_s = S - pad * 2
-    radius = rect_s * 0.225
+    s = float(S)
+    m = max(0.8, s * 0.035)
+    box_s = s - 2.0 * m
+    r = box_s * 0.22
+    box = QRectF(m, m, box_s, box_s)
 
-    painter.setBrush(QColor(255, 255, 255, 255))
-    painter.setPen(QPen(QColor(24, 28, 40, 26), max(1.0, S * 0.012)))
-    painter.drawRoundedRect(
-        int(round(pad)), int(round(pad)), int(round(rect_s)), int(round(rect_s)), radius, radius
-    )
+    p.setBrush(QColor("#FFFFFF"))
+    p.setPen(QPen(QColor("#C2BCB3"), max(1.0, s * 0.035)))
+    p.drawRoundedRect(box, r, r)
 
-    # 左对齐三道饱满复古印刷圆角横条（陶土橙 / 芥末黄 / 鼠尾草绿）
+    # 三道横条严格垂直居中对称：上留白 0.215，下留白 0.215，间距 0.0675
     bars = [
-        (0.125, 0.205, 0.560, QColor(217, 107, 56)),   # #D96B38
-        (0.125, 0.423, 0.750, QColor(229, 175, 55)),   # #E5AF37
-        (0.125, 0.640, 0.520, QColor(126, 154, 122)),  # #7E9A7A
+        (0.16, 0.2150, 0.50, "#D96B38"),  # 陶土橙
+        (0.16, 0.4275, 0.68, "#E5AF37"),  # 芥末黄（几何中心精确位于 0.500）
+        (0.16, 0.6400, 0.47, "#7E9A7A"),  # 鼠尾草绿
     ]
-    bar_h = max(2.0, rect_s * 0.155)
-    bar_r = bar_h / 2.0
-    painter.setPen(Qt.PenStyle.NoPen)
+    bh = max(2.0, box_s * 0.145)
+    br = bh / 2.0
+    p.setPen(Qt.PenStyle.NoPen)
     for fx, fy, fw, col in bars:
-        painter.setBrush(col)
-        painter.drawRoundedRect(
-            pad + rect_s * fx,
-            pad + rect_s * fy,
-            rect_s * fw,
-            bar_h,
-            bar_r,
-            bar_r,
+        p.setBrush(QColor(col))
+        p.drawRoundedRect(
+            QRectF(m + box_s * fx, m + box_s * fy, box_s * fw, bh),
+            br,
+            br,
         )
-    painter.end()
+    p.end()
 
     buf = QBuffer()
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -55,7 +57,7 @@ def render_png_bytes(size):
 
 
 def generate_ico(out_ico):
-    sizes = [16, 24, 32, 48, 64, 128, 256]
+    sizes = [16, 20, 24, 32, 36, 40, 48, 64, 128, 256]
     pngs = [(sz, render_png_bytes(sz)) for sz in sizes]
 
     header = struct.pack("<HHH", 0, 1, len(pngs))
